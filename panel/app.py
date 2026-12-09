@@ -22,6 +22,8 @@ v2.9.1：修两个 bug —— 删自定义域名后 AdGuard 里的规则残留�
 「AdGuard 不支持」而禁掉开关。
 v2.10：客户端/计时档案名不再加「小孩-」前缀（= 设备名，任何设备都能管），老名字可在
 页面上点一下迁移；新增「全局默认」清单（只当模板：新设备继承，可一键覆盖到全部设备）。
+v2.10.1：修迁移 —— AdGuard 和 netguard 都不许两个客户端/档案共用同一 IP，
+所以改名必须「先删旧的再建新的」，建失败按原样回滚；原实现是先加后删，必然 400。
 仅限局域网访问，不对外暴露。
 """
 import ipaddress
@@ -37,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "0.0.0.0"
-VERSION = "2.10.0"
+VERSION = "2.10.1"
 PORT = int(os.environ.get("PANEL_PORT", "8898"))
 NETGUARD = os.environ.get("NETGUARD_URL", "http://127.0.0.1:8089")
 ADGUARD = os.environ.get("ADGUARD_URL", "http://192.168.200.11:80")
@@ -1014,37 +1016,64 @@ def legacy_entries(devices, clients, profiles):
 
 
 def migrate_legacy_names(devices):
-    """把 小孩-xxx 的 AdGuard 客户端、netguard 档案改名成 xxx；返回做了哪些事。"""
+    """把 小孩-xxx 的 AdGuard 客户端、netguard 档案改名成 xxx；返回做了哪些事。
+
+    AdGuard 和 netguard 都不允许两个客户端/档案用同一组 IP（AdGuard 报
+    "another client ... uses the same IP"，netguard 报 409 IpInUseError），
+    所以只能「先删旧的、再建新的」；建失败就把旧的按原样加回去，保证要么全成、
+    要么什么都没变。"""
     moved = []
     clients = get_clients()
     profiles = get_device_profiles()
     cn = {c.get("name") for c in clients}
     pn = {p.get("name") for p in profiles}
+
     for d in devices:
         old_c, new_c = LEGACY_PREFIX + d["name"], client_name(d["name"])
-        if old_c in cn and new_c not in cn:
+        if old_c != new_c and old_c in cn and new_c not in cn:
             src = next(c for c in clients if c.get("name") == old_c)
-            data = dict(src)
+            backup = json.loads(json.dumps(src))
+            data = dict(backup)
             data["name"] = new_c
-            st, r = agh("POST", "/control/clients/add", data)
-            if st != 200:
-                raise RuntimeError("复制 AdGuard 客户端 %s 失败: %s %s" % (new_c, st, r))
             st, r = agh("POST", "/control/clients/delete", {"name": old_c})
             if st not in (200, 404):
-                raise RuntimeError("删除旧客户端 %s 失败: %s %s" % (old_c, st, r))
+                raise RuntimeError("删除旧客户端 %s 失败，未做改动: %s %s" % (old_c, st, r))
+            st, r = agh("POST", "/control/clients/add", data)
+            if st != 200:
+                agh("POST", "/control/clients/add", backup)
+                raise RuntimeError("新名字 %s 建客户端失败，已把旧客户端加回去: %s %s"
+                                   % (new_c, st, r))
             moved.append("客户端 " + d["name"])
+
         old_p, new_p = LEGACY_PREFIX + d["name"], profile_name(d["name"])
-        if old_p in pn and new_p not in pn:
-            src = next(p for p in profiles if p.get("name") == old_p)
-            update_netguard_profile(d)
-            rem = float(src.get("remaining_grant_min") or 0)
+        if old_p == new_p or old_p not in pn or new_p in pn:
+            continue
+        src = next(p for p in profiles if p.get("name") == old_p)
+        rem = float(src.get("remaining_grant_min") or 0)
+        limit = src.get("daily_limit_min", d.get("daily_limit_min", DEFAULT_DAILY_LIMIT))
+        ips = list(d.get("ips") or [])
+        st, r = ng("DELETE", "/profiles/" + urllib.parse.quote(old_p))
+        if st not in (200, 404):
+            raise RuntimeError("删除旧计时档案 %s 失败，未做改动: %s %s" % (old_p, st, r))
+        try:
+            update_netguard_profile({"name": d["name"], "ips": ips, "daily_limit_min": limit})
             if rem > 0:
                 ng("POST", "/profiles/" + urllib.parse.quote(new_p) + "/grant",
                    {"minutes": int(round(rem))})
-            st, r = ng("DELETE", "/profiles/" + urllib.parse.quote(old_p))
-            if st not in (200, 404):
-                raise RuntimeError("删除旧计时档案 %s 失败: %s %s" % (old_p, st, r))
-            moved.append("计时档案 " + d["name"] + "（剩余 %g 分钟已带过来）" % rem)
+        except Exception as e:
+            try:
+                ng("DELETE", "/profiles/" + urllib.parse.quote(new_p))
+            except Exception:
+                pass
+            try:
+                update_netguard_profile({"name": old_p, "ips": ips, "daily_limit_min": limit})
+                if rem > 0:
+                    ng("POST", "/profiles/" + urllib.parse.quote(old_p) + "/grant",
+                       {"minutes": int(round(rem))})
+            except Exception:
+                pass
+            raise RuntimeError("新建计时档案 %s 失败，已尽量退回旧档案: %s" % (new_p, e))
+        moved.append("计时档案 " + d["name"] + "（剩余 %g 分钟已带过来）" % rem)
     return moved
 
 

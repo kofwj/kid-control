@@ -21,7 +21,7 @@
 - **版本号**：页脚显示面板版本号和当前可管控项数（如 `v2.9.1 · 可管控 52 个 App（AdGuard 服务 48 个 + 自定义 App 4 个，共 5 条域名规则）`），数字按代码里的清单实时算，不是写死的；连不上 AdGuard 的出错页也显示版本号。
 - **启动自检（v2.9）**：面板启动时向 AdGuard 要 `/control/blocked_services/all`，把"设备台数 / 计时服务 / AdGuard / 清单覆盖率"四行打到 journal（`journalctl -u kid-control -n 20`）。当前 AdGuard 版本不认识的 App 会在页面上标出来（虚线瓦片 + `此版本不支持`，开关禁用），顶部再挂一条黄色提示；"开启全部"会跳过它们并在提示里说明跳过了几个，单个开关点了直接报错——不会让人以为已经管住了。
 - **全局默认（v2.10）**：面板上多一块「全局默认（新设备继承）」。它只是一份模板——新加的设备继承里面的 App 开关和自定义域名；已有设备不受影响，需要时点「把这份默认覆盖到全部设备」一次性覆盖。
-- **名字不再带"小孩"（v2.10）**：AdGuard 客户端和 netguard 档案名就是设备名（原来默认加 `小孩-` 前缀，现在任何设备都能管）。老部署页面上会提示「发现 N 个设备还用旧命名」，点一下就把客户端和档案改名过来（剩余时间带过来，今日已用重算）。
+- **名字不再带"小孩"（v2.10）**：AdGuard 客户端和 netguard 档案名就是设备名（原来默认加 `小孩-` 前缀，现在任何设备都能管）。老部署页面上会提示「发现 N 个设备还用旧命名」，点一下就把客户端和档案改名过来（剩余时间带过来，今日已用重算）。改名之所以不能"直接改"，是因为 AdGuard 和 netguard 都不允许两个客户端/档案共用同一 IP（AdGuard 报 `another client ... uses the same IP`，netguard 报 409），所以实现是「先删旧的、再建新的」，建失败按原样回滚（v2.10.1 修）。
 - **只在有活动时扣时间**：设备没开机、没产生 DNS 查询时不扣时间（上游是只要放行就按墙上时间扣，关机也扣）。
 - **恢复按剩余时间**：上游的“恢复上网”会把剩余时间写成 100 万分钟（等于不限时），本版改成暂停 / 恢复保留剩余时间。
 
@@ -68,6 +68,22 @@ systemctl daemon-reload && systemctl enable --now kid-control
 ```
 
 打开 `http://<装面板的机器 IP>:8898/`。
+
+### 4. 更新到新版本
+
+`/opt/kid-control` 只是部署目录，**不是 git 仓库**，别在里面 `git pull`（会报
+"not a git repository"）。更新方式是从源码克隆里拷文件：
+
+```bash
+cd ~/kid-control && git pull                    # 换成你自己的克隆目录
+cp panel/app.py /opt/kid-control/app.py
+systemctl restart kid-control
+journalctl -u kid-control -n 20 --no-pager      # 先看启动自检
+```
+
+`.service` 有改动时才需要另外 `cp` 一份再 `systemctl daemon-reload`。面板是标准库
+only，不用重装依赖；`devices.json` / `window.json` / `custom_domains.json` /
+`defaults.json` 都是 `/opt/kid-control` 里的数据文件，覆盖 `app.py` 不会碰它们。
 
 ## 配置（环境变量）
 
