@@ -24,6 +24,8 @@ v2.10：客户端/计时档案名不再加「小孩-」前缀（= 设备名，�
 页面上点一下迁移；新增「全局默认」清单（只当模板：新设备继承，可一键覆盖到全部设备）。
 v2.10.1：修迁移 —— AdGuard 和 netguard 都不许两个客户端/档案共用同一 IP，
 所以改名必须「先删旧的再建新的」，建失败按原样回滚；原实现是先加后删，必然 400。
+v2.10.2：「最近记录」压成中文一行（时间 · 设备 · 事件 · 细节）、只显示最近 12 条，
+并默认折叠，不再把 netguard 的整个 JSON 转储铺满页面。
 仅限局域网访问，不对外暴露。
 """
 import ipaddress
@@ -39,7 +41,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "0.0.0.0"
-VERSION = "2.10.1"
+VERSION = "2.10.2"
 PORT = int(os.environ.get("PANEL_PORT", "8898"))
 NETGUARD = os.environ.get("NETGUARD_URL", "http://127.0.0.1:8089")
 ADGUARD = os.environ.get("ADGUARD_URL", "http://192.168.200.11:80")
@@ -143,6 +145,52 @@ SERVICE_NAMES = {
     "questionai": ("QuestionAI", "questionai.com"),
 }
 ALL_SERVICES = sum((GROUP_IDS[g] for g in GROUP_KEYS), [])
+
+# netguard 的事件名 -> 中文；「最近记录」用它把日志压成一行，别满屏 key=value
+EVENT_NAMES = {
+    "grant": "加时间",
+    "subtract": "扣时间",
+    "paused": "断网（保留剩余）",
+    "resumed": "恢复",
+    "resume_clamped": "恢复（按剩余）",
+    "manual_block": "手动断网",
+    "unblock_unlimited": "恢复（不限时）",
+    "time_expired": "时间用完",
+    "daily_limit": "改每日上限",
+    "profile_saved": "保存档案",
+    "profile_deleted": "删除档案",
+    "adguard_sync_ok": "同步 AdGuard",
+    "service_start": "计时服务启动",
+    "service_on": "服务开启",
+    "scheduler_restart": "定时器重启",
+    "blocked": "断网",
+    "allowed": "放行",
+}
+# 页面上最多显示这么多条（更早的不显示，netguard 那边还留着全量日志）
+EVENTS_SHOWN = 12
+
+
+def fmt_event(e):
+    """把一条 netguard 事件压成一行：时间 · 设备 · 事件 · 细节。"""
+    if not isinstance(e, dict):
+        return esc(e)
+    when = ""
+    try:
+        when = time.strftime("%m-%d %H:%M", time.localtime(float(e.get("ts"))))
+    except Exception:
+        when = ""
+    prof = str(e.get("profile") or "")
+    for pre in (LEGACY_PREFIX, PROFILE_PREFIX):
+        if pre and prof.startswith(pre):
+            prof = prof[len(pre):]
+            break
+    kind = str(e.get("event") or "")
+    kind = EVENT_NAMES.get(kind, kind)
+    det = " ".join(str(e.get("detail") or "").split())
+    if len(det) > 60:
+        det = det[:60] + "…"
+    bits = [b for b in (when, prof, kind, det) if b]
+    return esc(" · ".join(bits)) if bits else esc("（空事件）")
 # 局域网里已知的基础设施 IP，出现在发现列表时标注出来，免得家长误选
 KNOWN_INFRA = {
     "192.168.200.1": "中兴路由",
@@ -1268,6 +1316,14 @@ ul.records{list-style:none;margin:6px 0 0;padding:0}
 ul.records li{padding:10px 2px;border-bottom:1px solid var(--line);font-size:13px;
 line-height:1.6;color:var(--ink-2);word-break:break-word}
 ul.records li:last-child{border-bottom:none}
+.card .fold>summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;
+justify-content:space-between;gap:8px;flex-wrap:wrap}
+.card .fold>summary::-webkit-details-marker{display:none}
+.card .fold>summary::after{content:"▾";color:var(--muted);font-size:13px;flex:none;margin-left:auto}
+.card .fold[open]>summary::after{transform:rotate(180deg)}
+.fold-title{font-size:17px;font-weight:700;line-height:1.2}
+.fold-sub{font-size:12.5px;color:var(--muted);font-weight:400}
+.card .fold ul.records{max-height:320px;overflow:auto}
 .msg{padding:12px 16px;border-radius:var(--radius-sm);margin:0 0 14px;font-size:14px;line-height:1.6}
 .msg.ok{background:var(--green-bg);color:#14532d}
 .msg.err{background:var(--red-bg);color:#7f1d1d}
@@ -1328,12 +1384,10 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
     except Exception:
         pass
 
-    ev_html = ""
-    for e in list(reversed(events))[-20:]:
-        if isinstance(e, dict):
-            ev_html += "<li>%s</li>" % esc(" | ".join("%s=%s" % (k, v) for k, v in e.items()))
-        else:
-            ev_html += "<li>%s</li>" % esc(e)
+    _evs = list(reversed(events))[-EVENTS_SHOWN:]
+    ev_html = "".join("<li>%s</li>" % fmt_event(e) for e in _evs)
+    ev_sub = ("共 %d 条，这里只显示最近 %d 条 · 点开看" % (len(events), len(_evs))
+              if events else "暂无记录")
     msg_html = ""
     if msg:
         msg_html = "<div class='msg %s'>%s</div>" % ("ok" if ok else "err", esc(msg))
@@ -1677,8 +1731,10 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
 </section>
 
 <section class="card">
-<h2>最近记录</h2>
+<details class="fold">
+<summary><span class="fold-title">最近记录</span><span class="fold-sub">""" + ev_sub + """</span></summary>
 <ul class="records">""" + (ev_html or "<li>暂无记录</li>") + """</ul>
+</details>
 </section>
 </div>
 
