@@ -1,0 +1,15 @@
+[Unit]
+Description=kid-control - 家长中文面板（小孩上网管控）
+After=network-online.target netguard.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/kid-control
+ExecStart=/usr/bin/python3 /opt/kid-control/app.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

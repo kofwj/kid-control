@@ -1,0 +1,18 @@
+# 真实配置与密钥：绝不进仓库
+*.env
+!.env.example
+netguard-pass.txt
+devices.json
+window.json
+window_state.json
+data/
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.bak-*
+__pycache__/
+*.pyc
+venv/
+.venv/
+*.zip
