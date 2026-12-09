@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""小孩上网管控 - 家长中文面板（200.5，标准库 only，无外部依赖）
+"""上网管控 - 家长中文面板（200.5，标准库 only，无外部依赖）
 底层：AdGuard Home（CT106 192.168.200.11）做域名屏蔽；
 计时：adguard-time-limits（本机 127.0.0.1:8089）做按分钟断网。
 本面板只做聚合操作，业务状态在 netguard（每设备一个档案）与 AdGuard。
@@ -1056,10 +1056,10 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
     except Exception as e:
         return ("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-                "<title>小孩上网管控</title><style>" + CSS + "</style></head><body><div class=\"wrap\">"
-                "<h1>小孩上网管控</h1><div class='msg err'>读取状态失败：%s</div>"
+                "<title>上网管控</title><style>" + CSS + "</style></head><body><div class=\"wrap\">"
+                "<h1>上网管控</h1><div class='msg err'>读取状态失败：%s</div>"
                 "<p class='small'>请检查 AdGuard（192.168.200.11）与计时服务是否在运行。</p>"
-                "<div class='foot-ver'>小孩上网管控 v%s</div>"
+                "<div class='foot-ver'>上网管控 v%s</div>"
                 "</div></body></html>" % (esc(e), VERSION))
     tk = today_key()
     n_dev = len(devices)
@@ -1330,15 +1330,15 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
     n_svc = len(ALL_SERVICES)
     _n_agh = n_svc - len(CUSTOM_SERVICES)
     _n_dom = sum(len(v) for v in CUSTOM_SERVICES.values())
-    foot_ver = ("小孩上网管控 v" + VERSION + " · 可管控 " + str(n_svc) + " 个 App（AdGuard 服务 "
+    foot_ver = ("上网管控 v" + VERSION + " · 可管控 " + str(n_svc) + " 个 App（AdGuard 服务 "
                 + str(_n_agh) + " 个 + 自定义 App " + str(len(CUSTOM_SERVICES))
                 + " 个，共 " + str(_n_dom) + " 条域名规则）")
     html = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#eef1f6">
-<title>小孩上网管控</title><style>""" + CSS + """</style></head><body>
+<title>上网管控</title><style>""" + CSS + """</style></head><body>
 <div class="wrap">
-<header class="top"><div><h1>小孩上网管控</h1>
+<header class="top"><div><h1>上网管控</h1>
 <div class="sub">""" + sub_txt + """</div></div>""" + status_html + """</header>
 """ + msg_html + """<div class="grid dev-grid">
 """ + cards + """</div>

@@ -1,5 +1,5 @@
 [Unit]
-Description=kid-control - 家长中文面板（小孩上网管控）
+Description=kid-control - 家长中文面板（上网管控）
 After=network-online.target netguard.service
 Wants=network-online.target
 

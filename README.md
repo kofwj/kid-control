@@ -1,4 +1,4 @@
-# 小孩上网管控（kid-control）
+# 上网管控（kid-control）
 
 给家里小孩做的上网管控：**AdGuard Home 屏蔽域名 + netguard 按分钟计时 + 一个中文家长面板**。跑在家里局域网的 Linux 机器上，不依赖任何云服务，不用给小孩设备装 App。
 
