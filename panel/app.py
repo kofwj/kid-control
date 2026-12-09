@@ -20,6 +20,8 @@ v2.9：启动自检（依赖可达性 + 清单覆盖率打到 journal），并�
 v2.9.1：修两个 bug —— 删自定义域名后 AdGuard 里的规则残留（面板规则改用标记块包起来，
 并加了残留检测 + 一键清理）；快手/斗鱼/虎牙/4399 走自定义规则，不再被误判成
 「AdGuard 不支持」而禁掉开关。
+v2.10：客户端/计时档案名不再加「小孩-」前缀（= 设备名，任何设备都能管），老名字可在
+页面上点一下迁移；新增「全局默认」清单（只当模板：新设备继承，可一键覆盖到全部设备）。
 仅限局域网访问，不对外暴露。
 """
 import ipaddress
@@ -35,14 +37,19 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "0.0.0.0"
-VERSION = "2.9.1"
+VERSION = "2.10.0"
 PORT = int(os.environ.get("PANEL_PORT", "8898"))
 NETGUARD = os.environ.get("NETGUARD_URL", "http://127.0.0.1:8089")
 ADGUARD = os.environ.get("ADGUARD_URL", "http://192.168.200.11:80")
-PROFILE_PREFIX = os.environ.get("KID_PROFILE", "小孩") + "-"
+# 客户端 / 计时档案名 = 设备名；不再默认加“小孩-”前缀（任何设备都能管）。
+# 老部署想保持原样可设 KID_PROFILE=小孩；LEGACY_PREFIX 只用于把旧名字迁过来。
+_PREFIX_ENV = (os.environ.get("KID_PROFILE") or "").strip()
+PROFILE_PREFIX = (_PREFIX_ENV + "-") if _PREFIX_ENV else ""
+LEGACY_PREFIX = "小孩-"
 DEVICES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "devices.json")
 WINDOW_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "window.json")
 DOMAINS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "custom_domains.json")
+DEFAULTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "defaults.json")
 WINDOW_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "window_state.json")
 
 SHORT_VIDEO = ["tiktok", "bilibili", "youtube", "twitch", "xiaohongshu", "vimeo", "dailymotion",
@@ -736,6 +743,52 @@ def save_custom_domains(m):
         json.dump(m, f, ensure_ascii=False, indent=2)
 
 
+
+# ---------------------------------------------------------------------------
+# 全局默认清单：只决定「新设备继承什么」和「一键覆盖到全部设备」，不影响现有设备。
+# {"services": [AdGuard 服务 id], "apps": [自定义规则 App id], "domains": [域名]}
+# ---------------------------------------------------------------------------
+DEFAULT_KEY = "__default__"
+
+
+def load_defaults():
+    try:
+        with open(DEFAULTS_FILE) as f:
+            raw = json.load(f)
+    except Exception:
+        raw = {}
+    out = {"services": [], "apps": [], "domains": []}
+    if not isinstance(raw, dict):
+        return out
+    for k in ("services", "apps"):
+        for x in raw.get(k) or []:
+            x = str(x)
+            if x in ALL_SERVICES and x not in out[k]:
+                out[k].append(x)
+    for x in raw.get("domains") or []:
+        v = _valid_domain(str(x))
+        if v and v not in out["domains"]:
+            out["domains"].append(v)
+    return out
+
+
+def save_defaults(st):
+    with open(DEFAULTS_FILE, "w") as f:
+        json.dump(st, f, ensure_ascii=False, indent=2)
+
+
+def defaults_enabled():
+    st = load_defaults()
+    return set(st["services"]) | set(st["apps"])
+
+
+def defaults_summary(st=None):
+    if st is None:
+        st = load_defaults()
+    n = len(set(st["services"]) | set(st["apps"]))
+    return ("已禁 %d/%d" % (n, len(ALL_SERVICES))
+            + (" · 域名 %d" % len(st["domains"]) if st["domains"] else ""))
+
 def _valid_domain(raw):
     """把家长输入的网址 / 域名规范成纯域名；不合法返回 None。"""
     d = (raw or "").strip().lower()
@@ -940,6 +993,59 @@ def delete_netguard_profile(dev_name):
     if st not in (200, 404):
         raise RuntimeError("删除计时档案失败: %s %s" % (st, d))
     return d
+
+
+# ---------------------------------------------------------------------------
+# 旧命名迁移：v2.10 起前缀默认是空的（客户端/档案名 = 设备名），
+# 老部署里还叫「小孩-<设备>」的客户端和档案可以一键改名过来。
+# ---------------------------------------------------------------------------
+def legacy_entries(devices, clients, profiles):
+    """还没迁移的设备名列表（老前缀的客户端或档案仍在）。"""
+    cn = {c.get("name") for c in clients or []}
+    pn = {p.get("name") for p in profiles or []}
+    out = []
+    for d in devices:
+        old = LEGACY_PREFIX + d["name"]
+        if old in (client_name(d["name"]), profile_name(d["name"])):
+            continue
+        if old in cn or old in pn:
+            out.append(d["name"])
+    return out
+
+
+def migrate_legacy_names(devices):
+    """把 小孩-xxx 的 AdGuard 客户端、netguard 档案改名成 xxx；返回做了哪些事。"""
+    moved = []
+    clients = get_clients()
+    profiles = get_device_profiles()
+    cn = {c.get("name") for c in clients}
+    pn = {p.get("name") for p in profiles}
+    for d in devices:
+        old_c, new_c = LEGACY_PREFIX + d["name"], client_name(d["name"])
+        if old_c in cn and new_c not in cn:
+            src = next(c for c in clients if c.get("name") == old_c)
+            data = dict(src)
+            data["name"] = new_c
+            st, r = agh("POST", "/control/clients/add", data)
+            if st != 200:
+                raise RuntimeError("复制 AdGuard 客户端 %s 失败: %s %s" % (new_c, st, r))
+            st, r = agh("POST", "/control/clients/delete", {"name": old_c})
+            if st not in (200, 404):
+                raise RuntimeError("删除旧客户端 %s 失败: %s %s" % (old_c, st, r))
+            moved.append("客户端 " + d["name"])
+        old_p, new_p = LEGACY_PREFIX + d["name"], profile_name(d["name"])
+        if old_p in pn and new_p not in pn:
+            src = next(p for p in profiles if p.get("name") == old_p)
+            update_netguard_profile(d)
+            rem = float(src.get("remaining_grant_min") or 0)
+            if rem > 0:
+                ng("POST", "/profiles/" + urllib.parse.quote(new_p) + "/grant",
+                   {"minutes": int(round(rem))})
+            st, r = ng("DELETE", "/profiles/" + urllib.parse.quote(old_p))
+            if st not in (200, 404):
+                raise RuntimeError("删除旧计时档案 %s 失败: %s %s" % (old_p, st, r))
+            moved.append("计时档案 " + d["name"] + "（剩余 %g 分钟已带过来）" % rem)
+    return moved
 
 
 CSS = """
@@ -1166,6 +1272,7 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
         sup = supported_services()
         miss = unsupported_services(sup)
         orphans = find_orphan_rules(devices, custom_domains, rules)
+        legacy = legacy_entries(devices, clients, profiles)
     except Exception as e:
         return ("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -1215,6 +1322,15 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
                        "<form method='post' action='/cleanup_rules'>"
                        "<button class='btn-sm' type='submit'>清理这些规则</button></form>"
                        "</div></div>" % (len(orphans), "、".join(esc(d) for d in _odom)))
+    legacy_html = ""
+    if legacy:
+        legacy_html = ("<div class='note warn'>发现 %d 个设备还用旧命名（%s）：%s"
+                       "<div class='btn-inline'><form method='post' action='/migrate_names'>"
+                       "<button class='btn-sm' type='submit'>改名为新的命名</button></form>"
+                       "<span class='small'>会把 AdGuard 客户端和计时档案一起改名，剩余时间带过来；"
+                       "今日已用会重新计算。</span></div></div>"
+                       % (len(legacy), esc(LEGACY_PREFIX) + "设备名",
+                          "、".join(esc(n) for n in legacy)))
 
     def toggle_row(dev, group, title, desc, enabled):
         # 只统计当前 AdGuard 版本认识的 App（自定义规则的 App 永远算在内），
@@ -1272,6 +1388,45 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
         return ("<div class='svc-grid'>"
                 + "".join(service_row(dev, sid, enabled) for sid in GROUP_IDS[group])
                 + "</div>")
+
+    def defaults_block():
+        st = load_defaults()
+        enabled = set(st["services"]) | set(st["apps"])
+        dev = {"name": DEFAULT_KEY}
+        toggles = "".join(toggle_row(dev, g, GROUP_NAMES[g], GROUP_DESCS[g], enabled)
+                          for g in GROUP_KEYS)
+        tabs = ""
+        for g in GROUP_KEYS:
+            _on = (g == "video")
+            tabs += ("<button type='button' class='seg-btn" + (" active" if _on else "")
+                     + "' data-group='" + g + "' aria-pressed='" + ("true" if _on else "false")
+                     + "' onclick=\"showSvcGroup('" + g + "','d')\">" + GROUP_TABS[g] + "</button>")
+        panels = "".join(
+            "<div class='svc-panel" + (" active" if g == "video" else "") + "' id='panel-d-"
+            + g + "'>" + service_list(dev, g, enabled) + "</div>" for g in GROUP_KEYS)
+        dom_rows = ""
+        for dom in st["domains"]:
+            dom_rows += ("<div class='dev-row'><span class='dev-ip'>%s</span>"
+                         "<form method='post' action='/remove_domain'>"
+                         "<input type='hidden' name='device' value='%s'>"
+                         "<input type='hidden' name='domain' value='%s'>"
+                         "<button class='btn-sm' type='submit' aria-label='删除域名 %s'>移除</button>"
+                         "</form></div>" % (esc(dom), DEFAULT_KEY, esc(dom), esc(dom)))
+        return ("<details class='set-det' id='defaults'>"
+                "<summary><span class='set-head'><span class='set-title'>全局默认（新设备继承）</span>"
+                "<span class='set-sum'>" + defaults_summary(st) + "</span></span></summary>"
+                "<div class='small'>改这里不影响现有设备；要覆盖现有设备，点最下面的按钮。</div>"
+                "<div class='svc-group-h'>App 屏蔽</div>" + toggles
+                + "<div class='seg-tabs'>" + tabs + "</div>" + panels
+                + "<div class='svc-group-h'>自定义域名</div>"
+                + ("<div class='ip-list'>" + dom_rows + "</div>" if dom_rows else "")
+                + "<form class='dom-add' method='post' action='/add_domain'>"
+                "<input type='hidden' name='device' value='" + DEFAULT_KEY + "'>"
+                "<input name='domain' placeholder='例如 game.example.com' required aria-label='要屏蔽的域名'>"
+                "<button class='btn' type='submit'>添加屏蔽</button></form>"
+                + "<div class='save-row'><form method='post' action='/apply_defaults'>"
+                "<button class='btn primary' type='submit'>把这份默认覆盖到全部设备</button>"
+                "</form></div></details>")
 
     def week_form(dev, week):
         rows = ""
@@ -1477,9 +1632,9 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
 <div class="wrap">
 <header class="top"><div><h1>上网管控</h1>
 <div class="sub">""" + sub_txt + """</div></div>""" + status_html + """</header>
-""" + msg_html + miss_html + orphan_html + """<div class="grid dev-grid">
+""" + msg_html + miss_html + orphan_html + legacy_html + """<div class="grid dev-grid">
 """ + cards + """</div>
-""" + sec_h + settings_html + """
+""" + defaults_block() + sec_h + settings_html + """
 <div class="grid">
 <section class="card">
 <h2>添加设备</h2>
@@ -1587,9 +1742,68 @@ class Handler(BaseHTTPRequestHandler):
     def _profile_q(self, dev_name):
         return urllib.parse.quote(profile_name(dev_name))
 
+    def _defaults_post(self, path, f):
+        """全局默认块的 4 个动作：只改 defaults.json，不碰设备、不碰 AdGuard 客户端。"""
+        if path not in ("/toggle_group", "/toggle_service", "/add_domain", "/remove_domain"):
+            return False
+        if (f.get("device") or "").strip() != DEFAULT_KEY:
+            return False
+        st = load_defaults()
+        cur = set(st["services"]) | set(st["apps"])
+        if path == "/toggle_group":
+            group, on = f.get("group"), f.get("on") == "1"
+            if group not in GROUP_IDS:
+                raise RuntimeError("未知的分组")
+            sup = supported_services()
+            ids = [s for s in GROUP_IDS[group]
+                   if s in CUSTOM_SERVICES or sup is None or s in sup]
+            if on:
+                cur |= set(ids)
+            else:
+                cur -= set(GROUP_IDS[group])
+            msg = "全局默认的“%s”已%s（新设备会继承）" % (GROUP_NAMES[group], "开启" if on else "关闭")
+        elif path == "/toggle_service":
+            svc, on = f.get("service"), f.get("on") == "1"
+            if svc not in ALL_SERVICES:
+                raise RuntimeError("未知的 App")
+            if on:
+                cur.add(svc)
+            else:
+                cur.discard(svc)
+            msg = "全局默认的“%s”已%s（新设备会继承）" % (SERVICE_NAMES[svc][0],
+                                                   "屏蔽" if on else "放行")
+        elif path == "/add_domain":
+            raw = f.get("domain") or ""
+            dom = _valid_domain(raw)
+            if not dom:
+                raise RuntimeError("域名不对：%s（填 example.com 这样就行）" % raw)
+            if dom in st["domains"]:
+                raise RuntimeError("%s 已经在默认清单里了" % dom)
+            if len(st["domains"]) >= 50:
+                raise RuntimeError("最多 50 个自定义域名")
+            st["domains"].append(dom)
+            save_defaults(st)
+            self._redirect("全局默认已加入 %s（新设备会继承）" % dom, frag="defaults")
+            return True
+        else:
+            dom = _valid_domain(f.get("domain") or "")
+            if not dom or dom not in st["domains"]:
+                raise RuntimeError("这个域名不在默认清单里")
+            st["domains"] = [x for x in st["domains"] if x != dom]
+            save_defaults(st)
+            self._redirect("全局默认已移除 %s" % dom, frag="defaults")
+            return True
+        st["services"] = sorted(x for x in cur if x not in CUSTOM_SERVICES)
+        st["apps"] = sorted(x for x in cur if x in CUSTOM_SERVICES)
+        save_defaults(st)
+        self._redirect(msg, frag="defaults")
+        return True
+
     def do_POST(self):
         f = self._form()
         try:
+            if self._defaults_post(self.path, f):
+                return
             if self.path == "/grant":
                 devices = load_devices()
                 d = self._device(f, devices)
@@ -1680,6 +1894,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise RuntimeError("每日上限须在 0–1440 分钟之间")
                 if not name:
                     raise RuntimeError("先填设备名字")
+                if name == DEFAULT_KEY:
+                    raise RuntimeError("这个名字被面板内部占用了，换一个")
                 try:
                     ipaddress.IPv4Address(ip)
                 except Exception:
@@ -1705,17 +1921,24 @@ class Handler(BaseHTTPRequestHandler):
                                    frag="dev-%d" % self._dev_idx(devices, existing))
                 else:
                     dev = {"name": name, "ips": [ip], "daily_limit_min": limit}
-                    # 新设备默认复制第一台设备的屏蔽清单、周表和自定义域名
+                    # 新设备：有“全局默认”就继承它，没有才复制第一台设备
                     template_blocked, template_custom, template_week = set(), set(), None
                     template_domains = []
+                    _def = load_defaults()
+                    _use_def = bool(_def["services"] or _def["apps"] or _def["domains"])
+                    if _use_def:
+                        template_blocked = set(_def["services"])
+                        template_custom = set(_def["apps"])
+                        template_domains = list(_def["domains"])
                     if devices:
                         first = devices[0]
-                        clients = get_clients()
-                        template_blocked = get_device_blocked(first["name"], clients)
-                        template_custom = parse_custom_enabled_by_device(
-                            get_user_rules(), devices).get(first["name"], set())
                         template_week = week_for(load_window(), first["name"])
-                        template_domains = load_custom_domains().get(first["name"], [])
+                        if not _use_def:
+                            clients = get_clients()
+                            template_blocked = get_device_blocked(first["name"], clients)
+                            template_custom = parse_custom_enabled_by_device(
+                                get_user_rules(), devices).get(first["name"], set())
+                            template_domains = load_custom_domains().get(first["name"], [])
                     try:
                         update_netguard_profile(dev)
                         create_device_client(dev, template_blocked)
@@ -1902,6 +2125,27 @@ class Handler(BaseHTTPRequestHandler):
                 if not n:
                     raise RuntimeError("没有发现残留规则（可能已经清掉了）")
                 self._redirect("已清理 %d 条残留屏蔽规则" % n)
+            elif self.path == "/apply_defaults":
+                devices = load_devices()
+                if not devices:
+                    raise RuntimeError("还没有设备，先添加一台")
+                st = load_defaults()
+                dmap = load_custom_domains()
+                for d in devices:
+                    dmap[d["name"]] = list(st["domains"])
+                save_custom_domains(dmap)
+                svc, apps = sorted(st["services"]), set(st["apps"])
+                for d in devices:
+                    apply_device_blocklist(devices, d["name"], svc, apps)
+                self._redirect("已把全局默认（%d 个 App、%d 个域名）覆盖到 %d 台设备"
+                               % (len(set(st["services"]) | set(st["apps"])),
+                                  len(st["domains"]), len(devices)))
+            elif self.path == "/migrate_names":
+                devices = load_devices()
+                moved = migrate_legacy_names(devices)
+                if not moved:
+                    raise RuntimeError("没有发现旧命名，无需迁移")
+                self._redirect("已迁移 %d 项：%s" % (len(moved), "、".join(moved)))
             else:
                 self.send_response(404)
                 self.end_headers()

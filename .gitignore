@@ -6,6 +6,7 @@ devices.json
 window.json
 window_state.json
 custom_domains.json
+defaults.json
 data/
 *.db
 *.db-wal
