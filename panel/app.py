@@ -17,6 +17,9 @@ v2.8：管控清单扩到 4 组（视频/直播 12、游戏 26、应用市场 2�
 v2.9：启动自检（依赖可达性 + 清单覆盖率打到 journal），并拿 AdGuard 的
 /control/blocked_services/all 对账：当前版本不认识的 App 在面板上标出来、开关禁用，
 “开启全部”跳过它们，点单个开关直接拒绝，免得家长以为已经管住了。
+v2.9.1：修两个 bug —— 删自定义域名后 AdGuard 里的规则残留（面板规则改用标记块包起来，
+并加了残留检测 + 一键清理）；快手/斗鱼/虎牙/4399 走自定义规则，不再被误判成
+「AdGuard 不支持」而禁掉开关。
 仅限局域网访问，不对外暴露。
 """
 import ipaddress
@@ -32,7 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "0.0.0.0"
-VERSION = "2.9.0"
+VERSION = "2.9.1"
 PORT = int(os.environ.get("PANEL_PORT", "8898"))
 NETGUARD = os.environ.get("NETGUARD_URL", "http://127.0.0.1:8089")
 ADGUARD = os.environ.get("ADGUARD_URL", "http://192.168.200.11:80")
@@ -71,6 +74,10 @@ CUSTOM_SERVICES = {
     "huya": ["huya.com"],
     "4399": ["4399.com"],
 }
+# 面板自己写进 user_rules 的规则，用一对注释行圈起来。归属靠这对标记判断，
+# 不靠“域名还在不在清单里”——否则删掉域名后，那条旧规则就会被当成家长手写的保留下来。
+PANEL_RULES_BEGIN = "! kid-panel-managed begin"
+PANEL_RULES_END = "! kid-panel-managed end"
 # App id -> (中文名, 小字说明)，顺序即页面展示顺序
 SERVICE_NAMES = {
     "tiktok": ("抖音 / TikTok", "tiktok"),
@@ -224,12 +231,13 @@ def supported_services(force=False):
 
 
 def unsupported_services(sup=None):
-    """清单里当前 AdGuard 不认识的 App；未知（拿不到列表）时返回空列表。"""
+    """清单里当前 AdGuard 不认识的 App；未知（拿不到列表）时返回空列表。
+    快手/斗鱼/虎牙/4399 走自定义 user_rules，本来就不在 AdGuard 的服务列表里，不算缺。"""
     if sup is None:
         sup = supported_services()
     if sup is None:
         return []
-    return [sid for sid in ALL_SERVICES if sid not in sup]
+    return [sid for sid in ALL_SERVICES if sid not in CUSTOM_SERVICES and sid not in sup]
 
 
 # ---------------------------------------------------------------------------
@@ -567,7 +575,8 @@ def parse_custom_enabled_by_device(rules, devices):
 
 def build_all_custom_rules(devices, custom_map, domains_map=None):
     """按设备生成全部自定义 user_rules（不含 netguard 托管行），设备顺序即列表顺序。
-    App 规则（快手/斗鱼等）在前，家长自己加的自定义域名在后。"""
+    App 规则（快手/斗鱼等）在前，家长自己加的自定义域名在后；整体套一对标记注释，
+    下次重建时按标记整块替换，删掉的域名不会留下孤儿规则。"""
     if domains_map is None:
         domains_map = load_custom_domains()
     rules = []
@@ -575,7 +584,9 @@ def build_all_custom_rules(devices, custom_map, domains_map=None):
         ips = d.get("ips") or []
         rules += build_custom_rules(ips, custom_map.get(d["name"], set()))
         rules += build_domain_rules(ips, domains_map.get(d["name"], []))
-    return rules
+    if not rules:
+        return []
+    return [PANEL_RULES_BEGIN] + rules + [PANEL_RULES_END]
 
 
 def _new_client_from(template, dev_name, ips, blocked):
@@ -757,12 +768,24 @@ def _our_domain_set(domains_map=None):
 
 def split_rules(rules, domains_map=None):
     """拆成 kept（原样保留）与 ours（面板生成、每次重建）。
-    netguard 托管的两行照旧保留；家长自己在 AdGuard 里加的规则也保留，不会被覆盖掉。"""
+    归属判断：优先看标记块（当前版本写出的规则）；没有标记的旧规则退回“域名在清单里”
+    的判据，兼容升级前写下的规则。netguard 托管的两行和家长自己写的规则都留在 kept 里。"""
     our_domains = _our_domain_set(domains_map)
     kept, ours = [], []
     i = 0
     while i < len(rules):
         r = rules[i]
+        # 面板标记块：整块都算我们的，下次重建时整体替换
+        if r == PANEL_RULES_BEGIN:
+            ours.append(r)
+            i += 1
+            while i < len(rules) and rules[i] != PANEL_RULES_END:
+                ours.append(rules[i])
+                i += 1
+            if i < len(rules):
+                ours.append(rules[i])
+                i += 1
+            continue
         if r.startswith("! netguard-managed"):
             kept.append(r)
             if i + 1 < len(rules):
@@ -783,6 +806,47 @@ def split_rules(rules, domains_map=None):
         kept.append(r)
         i += 1
     return kept, ours
+
+
+def find_orphan_rules(devices, domains_map=None, rules=None):
+    """找残留：面板写过、但域名已经从清单里删掉的自定义规则。
+    判据（三条同时成立才算）：域名不在自定义 App 的域名里、不在当前域名清单里、
+    $client 恰好等于某台设备的完整 IP 列表——这种形状只有面板会写。"""
+    if domains_map is None:
+        domains_map = load_custom_domains()
+    if rules is None:
+        rules = get_user_rules()
+    known = _our_domain_set(domains_map)
+    ip_sets = set()
+    for d in devices:
+        ips = sorted(str(x) for x in (d.get("ips") or []))
+        if ips:
+            ip_sets.add(tuple(ips))
+    out = []
+    for r in rules or []:
+        m = re.match(r"^\|\|([a-z0-9.-]+)\^\$client=([0-9.|]+)$", r)
+        if not m:
+            continue
+        if m.group(1) in known:
+            continue
+        if tuple(sorted(m.group(2).split("|"))) in ip_sets:
+            out.append(r)
+    return out
+
+
+def drop_rules(targets):
+    """从 AdGuard 的 user_rules 里精确删掉这些规则字符串，其余原样保留。返回删掉的条数。"""
+    targets = set(targets or ())
+    if not targets:
+        return 0
+    rules = get_user_rules()
+    new_rules = [r for r in rules if r not in targets]
+    if len(new_rules) == len(rules):
+        return 0
+    st, d = agh("POST", "/control/filtering/set_rules", {"rules": new_rules})
+    if st != 200:
+        raise RuntimeError("更新自定义规则失败: %s %s" % (st, d))
+    return len(rules) - len(new_rules)
 
 
 def parse_custom_enabled(rules):
@@ -1074,6 +1138,8 @@ ul.records li:last-child{border-bottom:none}
 .msg.err{background:var(--red-bg);color:#7f1d1d}
 .note{border-radius:var(--radius-sm);padding:12px 16px;font-size:13px;line-height:1.7;margin-top:12px}
 .note.warn{background:var(--amber-bg);color:var(--amber-ink)}
+.btn-inline{margin-top:10px}
+.note .btn-sm{background:#fff}
 footer{margin-top:16px}
 .foot-ver{font-size:12px;color:var(--muted);text-align:center;margin-top:10px;line-height:1.6}
 [id^="dev-"],[id^="settings-"]{scroll-margin-top:12px}
@@ -1099,6 +1165,7 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
         events = ev if isinstance(ev, list) else []
         sup = supported_services()
         miss = unsupported_services(sup)
+        orphans = find_orphan_rules(devices, custom_domains, rules)
     except Exception as e:
         return ("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -1139,10 +1206,21 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
         miss_html = ("<div class='note warn'>当前 AdGuard 版本不认识这 %d 个 App，点开关不会生效：%s。"
                      "升级 AdGuard，或从代码清单里删掉它们。</div>"
                      % (len(miss), "、".join(SERVICE_NAMES[s][0] for s in miss)))
+    orphan_html = ""
+    if orphans:
+        _odom = sorted({re.match(r"^\|\|([a-z0-9.-]+)\^", x).group(1) for x in orphans
+                        if re.match(r"^\|\|([a-z0-9.-]+)\^", x)})
+        orphan_html = ("<div class='note warn'>发现 %d 条残留屏蔽规则（域名已从面板删掉，"
+                       "AdGuard 里还留着）：%s<div class='btn-inline'>"
+                       "<form method='post' action='/cleanup_rules'>"
+                       "<button class='btn-sm' type='submit'>清理这些规则</button></form>"
+                       "</div></div>" % (len(orphans), "、".join(esc(d) for d in _odom)))
 
     def toggle_row(dev, group, title, desc, enabled):
-        # 只统计当前 AdGuard 版本认识的 App，否则这一组永远凑不满、一直显示“开启全部”
-        ids = [s for s in GROUP_IDS[group] if sup is None or s in sup] or GROUP_IDS[group]
+        # 只统计当前 AdGuard 版本认识的 App（自定义规则的 App 永远算在内），
+        # 否则这一组永远凑不满、一直显示“开启全部”
+        ids = [s for s in GROUP_IDS[group]
+               if s in CUSTOM_SERVICES or sup is None or s in sup] or GROUP_IDS[group]
         n = sum(1 for s in ids if s in enabled)
         if n == len(ids):
             pill = "<span class='pill on'>已禁 %d/%d</span>" % (n, len(ids))
@@ -1165,7 +1243,7 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
 
     def service_row(dev, sid, enabled):
         name, sub = SERVICE_NAMES[sid]
-        if sup is not None and sid not in sup:
+        if sup is not None and sid not in sup and sid not in CUSTOM_SERVICES:
             return ("<div class='svc-tile na'><div class='tile-top'><div>"
                     "<div class='t-title'>%s</div><div class='t-desc'>%s</div></div>"
                     "<button class='switch sm' type='button' disabled"
@@ -1399,7 +1477,7 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
 <div class="wrap">
 <header class="top"><div><h1>上网管控</h1>
 <div class="sub">""" + sub_txt + """</div></div>""" + status_html + """</header>
-""" + msg_html + miss_html + """<div class="grid dev-grid">
+""" + msg_html + miss_html + orphan_html + """<div class="grid dev-grid">
 """ + cards + """</div>
 """ + sec_h + settings_html + """
 <div class="grid">
@@ -1809,6 +1887,8 @@ class Handler(BaseHTTPRequestHandler):
                     blocked = get_device_blocked(d["name"])
                     custom = parse_custom_enabled_by_device(get_user_rules(), devices).get(d["name"], set())
                     apply_device_blocklist(devices, d["name"], sorted(blocked), custom)
+                    # 保险：万一旧规则不在面板标记块里（升级前写的），按“域名 + 本机 IP”精确删一次
+                    drop_rules({"||%s^$client=%s" % (dom, "|".join(d.get("ips") or []))})
                 except Exception:
                     dmap[d["name"]] = cur
                     save_custom_domains(dmap)
@@ -1816,6 +1896,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._redirect("已取消 %s 对 %s 的屏蔽" % (d["name"], dom),
                                frag="settings-%d" % self._dev_idx(devices, d),
                                open_idx=self._dev_idx(devices, d))
+            elif self.path == "/cleanup_rules":
+                devices = load_devices()
+                n = drop_rules(find_orphan_rules(devices))
+                if not n:
+                    raise RuntimeError("没有发现残留规则（可能已经清掉了）")
+                self._redirect("已清理 %d 条残留屏蔽规则" % n)
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -1847,6 +1933,12 @@ def startup_self_check():
             "%s(%s)" % (SERVICE_NAMES[s][0], s) for s in miss))) if miss else "，全部支持"
         out.append("管控清单：%d 个 App，AdGuard 支持 %d 个%s"
                    % (len(ALL_SERVICES), len(ALL_SERVICES) - len(miss), detail))
+    try:
+        _orphans = find_orphan_rules(load_devices())
+        out.append("残留规则：%d 条%s" % (len(_orphans), "（面板删过的域名还留在 AdGuard 里，可在页面上点“清理这些规则”）"
+                                          if _orphans else ""))
+    except Exception as e:
+        out.append("残留规则：检查失败（%s）" % e)
     print("\n".join(out), flush=True)
     return out
 
