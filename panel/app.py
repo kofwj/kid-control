@@ -26,6 +26,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "0.0.0.0"
+VERSION = "2.7.0"
 PORT = int(os.environ.get("PANEL_PORT", "8898"))
 NETGUARD = os.environ.get("NETGUARD_URL", "http://127.0.0.1:8089")
 ADGUARD = os.environ.get("ADGUARD_URL", "http://192.168.200.11:80")
@@ -918,6 +919,7 @@ ul.records li:last-child{border-bottom:none}
 .note{border-radius:var(--radius-sm);padding:12px 16px;font-size:13px;line-height:1.7;margin-top:12px}
 .note.warn{background:var(--amber-bg);color:var(--amber-ink)}
 footer{margin-top:16px}
+.foot-ver{font-size:12px;color:var(--muted);text-align:center;margin-top:10px;line-height:1.6}
 [id^="dev-"],[id^="settings-"]{scroll-margin-top:12px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 """
@@ -944,7 +946,8 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
                 "<title>小孩上网管控</title><style>" + CSS + "</style></head><body><div class=\"wrap\">"
                 "<h1>小孩上网管控</h1><div class='msg err'>读取状态失败：%s</div>"
                 "<p class='small'>请检查 AdGuard（192.168.200.11）与计时服务是否在运行。</p>"
-                "</div></body></html>" % esc(e))
+                "<div class='foot-ver'>小孩上网管控 v%s</div>"
+                "</div></body></html>" % (esc(e), VERSION))
     tk = today_key()
     n_dev = len(devices)
     any_allowed = any((pmap.get(d["name"]) or {}).get("status") == "allowed" for d in devices)
@@ -1195,6 +1198,10 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
         n_ok = sum(1 for d in devices if (pmap.get(d["name"]) or {}).get("status") == "allowed")
         sub_txt += " · " + str(n_ok) + " 台能上网"
     sec_h = "<h2 class='sec-h'>设备设置</h2>\n" if settings_html else ""
+    n_svc = len(ALL_SERVICES)
+    foot_ver = ("小孩上网管控 v" + VERSION + " · 可管控 " + str(n_svc) + " 个 App（AdGuard 服务 "
+                + str(n_svc - len(CUSTOM_SERVICES)) + " 个 + 自定义域名 "
+                + str(len(CUSTOM_SERVICES)) + " 条）")
     html = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#eef1f6">
@@ -1225,6 +1232,7 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
 
 <footer>
 <div class="note warn">备用 DNS 未去掉时可能绕过管控</div>
+<div class="foot-ver">""" + foot_ver + """</div>
 </footer>
 </div>
 <script>
