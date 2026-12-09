@@ -1199,9 +1199,11 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
         sub_txt += " · " + str(n_ok) + " 台能上网"
     sec_h = "<h2 class='sec-h'>设备设置</h2>\n" if settings_html else ""
     n_svc = len(ALL_SERVICES)
+    _n_agh = n_svc - len(CUSTOM_SERVICES)
+    _n_dom = sum(len(v) for v in CUSTOM_SERVICES.values())
     foot_ver = ("小孩上网管控 v" + VERSION + " · 可管控 " + str(n_svc) + " 个 App（AdGuard 服务 "
-                + str(n_svc - len(CUSTOM_SERVICES)) + " 个 + 自定义域名 "
-                + str(len(CUSTOM_SERVICES)) + " 条）")
+                + str(_n_agh) + " 个 + 自定义 App " + str(len(CUSTOM_SERVICES))
+                + " 个，共 " + str(_n_dom) + " 条域名规则）")
     html = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#eef1f6">
