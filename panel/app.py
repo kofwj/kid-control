@@ -14,6 +14,9 @@ v2.7：布局收紧 —— 操作区固定三行网格、剩余时间做成指�
 v2.8：管控清单扩到 4 组（视频/直播 12、游戏 26、应用市场 2、AI 助手 12，共 52 个 App），
 新增自定义域名屏蔽（按设备填任意域名，不用改代码）；家长自己在 AdGuard 里写的规则
 不再被面板覆盖。
+v2.9：启动自检（依赖可达性 + 清单覆盖率打到 journal），并拿 AdGuard 的
+/control/blocked_services/all 对账：当前版本不认识的 App 在面板上标出来、开关禁用，
+“开启全部”跳过它们，点单个开关直接拒绝，免得家长以为已经管住了。
 仅限局域网访问，不对外暴露。
 """
 import ipaddress
@@ -29,7 +32,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "0.0.0.0"
-VERSION = "2.8.0"
+VERSION = "2.9.0"
 PORT = int(os.environ.get("PANEL_PORT", "8898"))
 NETGUARD = os.environ.get("NETGUARD_URL", "http://127.0.0.1:8089")
 ADGUARD = os.environ.get("ADGUARD_URL", "http://192.168.200.11:80")
@@ -190,6 +193,43 @@ def ng(method, path, body=None):
 
 def agh(method, path, body=None):
     return http_json(method, ADGUARD, path, body, auth=AGH_AUTH)
+
+
+# ---------------------------------------------------------------------------
+# 自检：AdGuard 当前版本到底支持哪些 blocked_services。清单里的 App 若它不认识，
+# 点开关不会生效，所以启动日志和页面上都要标出来。读不到就当作“未知”，不误标。
+# ---------------------------------------------------------------------------
+SVC_TTL = 600
+SVC_CACHE = {"ids": None, "ts": 0.0, "note": ""}
+
+
+def supported_services(force=False):
+    """返回 AdGuard 支持的 service id 集合；接口不可用或返回空时返回 None。"""
+    now = time.time()
+    if not force and SVC_CACHE["ts"] and now - SVC_CACHE["ts"] < SVC_TTL:
+        return SVC_CACHE["ids"]
+    st, d = agh("GET", "/control/blocked_services/all")
+    ids, note = None, "HTTP %s" % st
+    if st == 200 and isinstance(d, dict):
+        lst = d.get("blocked_services")
+        if isinstance(lst, list):
+            got = set()
+            for x in lst:
+                if isinstance(x, dict) and x.get("id"):
+                    got.add(str(x["id"]))
+            if got:
+                ids, note = got, ""
+    SVC_CACHE.update({"ids": ids, "ts": now, "note": note})
+    return ids
+
+
+def unsupported_services(sup=None):
+    """清单里当前 AdGuard 不认识的 App；未知（拿不到列表）时返回空列表。"""
+    if sup is None:
+        sup = supported_services()
+    if sup is None:
+        return []
+    return [sid for sid in ALL_SERVICES if sid not in sup]
 
 
 # ---------------------------------------------------------------------------
@@ -993,6 +1033,10 @@ gap:8px;min-width:0}
 .svc-tile .t-desc{font-size:11px;color:var(--muted);line-height:1.4;word-break:break-all}
 .svc-tile .tile-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .svc-tile .pill{margin-top:0}
+.svc-tile.na{background:#f8fafc;border-style:dashed}
+.svc-tile.na .t-title{color:var(--muted)}
+.svc-tile.na .t-desc{opacity:.7}
+.switch:disabled{opacity:.4;cursor:not-allowed}
 
 /* 周表：固定 3 栏，时间输入不再挤到换行 */
 .week{border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;margin-top:8px}
@@ -1053,6 +1097,8 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
             discovered = []
         st, ev = ng("GET", "/events")
         events = ev if isinstance(ev, list) else []
+        sup = supported_services()
+        miss = unsupported_services(sup)
     except Exception as e:
         return ("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -1088,6 +1134,11 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
     msg_html = ""
     if msg:
         msg_html = "<div class='msg %s'>%s</div>" % ("ok" if ok else "err", esc(msg))
+    miss_html = ""
+    if miss:
+        miss_html = ("<div class='note warn'>当前 AdGuard 版本不认识这 %d 个 App，点开关不会生效：%s。"
+                     "升级 AdGuard，或从代码清单里删掉它们。</div>"
+                     % (len(miss), "、".join(SERVICE_NAMES[s][0] for s in miss)))
 
     def toggle_row(dev, group, title, desc, enabled):
         ids = GROUP_IDS[group]
@@ -1113,6 +1164,13 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
 
     def service_row(dev, sid, enabled):
         name, sub = SERVICE_NAMES[sid]
+        if sup is not None and sid not in sup:
+            return ("<div class='svc-tile na'><div class='tile-top'><div>"
+                    "<div class='t-title'>%s</div><div class='t-desc'>%s</div></div>"
+                    "<button class='switch sm' type='button' disabled"
+                    " aria-label='%s：当前 AdGuard 版本不支持'><span class='knob'></span></button>"
+                    "</div><div class='tile-foot'><span class='pill part'>此版本不支持</span>"
+                    "</div></div>" % (esc(name), esc(sub), esc(name)))
         on = sid in enabled
         pill = ("<span class='pill on'>已屏蔽</span>" if on
                 else "<span class='pill off'>已放行</span>")
@@ -1340,7 +1398,7 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
 <div class="wrap">
 <header class="top"><div><h1>上网管控</h1>
 <div class="sub">""" + sub_txt + """</div></div>""" + status_html + """</header>
-""" + msg_html + """<div class="grid dev-grid">
+""" + msg_html + miss_html + """<div class="grid dev-grid">
 """ + cards + """</div>
 """ + sec_h + settings_html + """
 <div class="grid">
@@ -1663,8 +1721,13 @@ class Handler(BaseHTTPRequestHandler):
                 d = self._device(f, devices)
                 blocked = get_device_blocked(d["name"])
                 custom = parse_custom_enabled_by_device(get_user_rules(), devices).get(d["name"], set())
+                sup = supported_services()
                 g_adguard = [s for s in GROUP_IDS[group] if s not in CUSTOM_SERVICES]
                 g_custom = [s for s in GROUP_IDS[group] if s in CUSTOM_SERVICES]
+                skip = []
+                if on and sup is not None:
+                    skip = [s for s in g_adguard if s not in sup]
+                    g_adguard = [s for s in g_adguard if s in sup]
                 if on:
                     blocked |= set(g_adguard)
                     custom |= set(g_custom)
@@ -1672,8 +1735,10 @@ class Handler(BaseHTTPRequestHandler):
                     blocked -= set(g_adguard)
                     custom -= set(g_custom)
                 apply_device_blocklist(devices, d["name"], sorted(blocked), custom)
-                self._redirect("%s 的“%s”已%s" % (d["name"], GROUP_NAMES[group], "开启" if on else "关闭"),
-                               frag="settings-%d" % self._dev_idx(devices, d),
+                _m = "%s 的“%s”已%s" % (d["name"], GROUP_NAMES[group], "开启" if on else "关闭")
+                if skip:
+                    _m += "（跳过 %d 个当前 AdGuard 版本不支持的 App）" % len(skip)
+                self._redirect(_m, frag="settings-%d" % self._dev_idx(devices, d),
                                open_idx=self._dev_idx(devices, d), tab=group)
             elif self.path == "/toggle_service":
                 svc = f.get("service")
@@ -1681,6 +1746,10 @@ class Handler(BaseHTTPRequestHandler):
                 if svc not in ALL_SERVICES:
                     raise RuntimeError("未知的 App")
                 devices = load_devices()
+                sup = supported_services()
+                if sup is not None and svc not in sup and svc not in CUSTOM_SERVICES:
+                    raise RuntimeError("当前 AdGuard 版本不支持「%s」，点了也不会生效；先升级 AdGuard，"
+                                       "或从代码清单里删掉它" % SERVICE_NAMES[svc][0])
                 d = self._device(f, devices)
                 blocked = get_device_blocked(d["name"])
                 custom = parse_custom_enabled_by_device(get_user_rules(), devices).get(d["name"], set())
@@ -1754,6 +1823,34 @@ class Handler(BaseHTTPRequestHandler):
             self._redirect("操作失败：%s" % e, ok=False)
 
 
+def startup_self_check():
+    """启动自检：依赖可达性 + 管控清单覆盖率，打到 journal（systemd 日志）。"""
+    out = ["=== 上网管控 v%s 启动自检 ===" % VERSION]
+    try:
+        devices = load_devices()
+        names = "、".join(d["name"] for d in devices) or "（无）"
+        out.append("设备：%d 台 → %s" % (len(devices), names))
+    except Exception as e:
+        out.append("设备：读 devices.json 失败（%s）" % e)
+    st, _ = ng("GET", "/profiles")
+    out.append("计时服务 %s：%s" % (NETGUARD, "正常" if st == 200 else "不可用，HTTP %s" % st))
+    st, _ = agh("GET", "/control/status")
+    out.append("AdGuard %s：%s" % (ADGUARD, "正常" if st == 200 else "不可用，HTTP %s" % st))
+    sup = supported_services(force=True)
+    if sup is None:
+        out.append("管控清单：拿不到 AdGuard 支持的 App 列表（%s），跳过覆盖率检查"
+                   % (SVC_CACHE["note"] or "未知原因"))
+    else:
+        miss = unsupported_services(sup)
+        detail = ("；不支持 %d 个：%s" % (len(miss), "、".join(
+            "%s(%s)" % (SERVICE_NAMES[s][0], s) for s in miss))) if miss else "，全部支持"
+        out.append("管控清单：%d 个 App，AdGuard 支持 %d 个%s"
+                   % (len(ALL_SERVICES), len(ALL_SERVICES) - len(miss), detail))
+    print("\n".join(out), flush=True)
+    return out
+
+
 if __name__ == "__main__":
+    startup_self_check()
     threading.Thread(target=window_check_loop, daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
