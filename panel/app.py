@@ -1141,7 +1141,8 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
                      % (len(miss), "、".join(SERVICE_NAMES[s][0] for s in miss)))
 
     def toggle_row(dev, group, title, desc, enabled):
-        ids = GROUP_IDS[group]
+        # 只统计当前 AdGuard 版本认识的 App，否则这一组永远凑不满、一直显示“开启全部”
+        ids = [s for s in GROUP_IDS[group] if sup is None or s in sup] or GROUP_IDS[group]
         n = sum(1 for s in ids if s in enabled)
         if n == len(ids):
             pill = "<span class='pill on'>已禁 %d/%d</span>" % (n, len(ids))
