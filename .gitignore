@@ -5,6 +5,7 @@ netguard-pass.txt
 devices.json
 window.json
 window_state.json
+custom_domains.json
 data/
 *.db
 *.db-wal

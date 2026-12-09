@@ -4,7 +4,8 @@
 小孩设备（按 IP 识别）
    │ DNS 查询
    ▼
-AdGuard Home ── 屏蔽层：blocked services（25 个）+ 自定义规则（快手/斗鱼/虎牙/4399）
+AdGuard Home ── 屏蔽层：blocked services（48 个，四组）+
+                 自定义规则（快手/斗鱼/虎牙/4399，以及家长在面板上加的任意域名）
    │ 查询日志（谁在活跃）
    ▼
 netguard ── 计时层：档案（IP、每日上限、已用、剩余）+ 每 30 秒 tick；

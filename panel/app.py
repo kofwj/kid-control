@@ -11,6 +11,9 @@ v2.6：两层布局（上层每台设备一张薄卡只留常用操作，下层�
 和周表）；POST 后重定向带锚点回到原设备/设置区，标签页状态随 query 参数恢复。
 v2.7：布局收紧 —— 操作区固定三行网格、剩余时间做成指标块、周表每台设备一张小
 表格（手机上单行不折行）、删 IP 移入设备设置、桌面端内容宽度放到 1120 双栏。
+v2.8：管控清单扩到 4 组（视频/直播 12、游戏 26、应用市场 2、AI 助手 12，共 52 个 App），
+新增自定义域名屏蔽（按设备填任意域名，不用改代码）；家长自己在 AdGuard 里写的规则
+不再被面板覆盖。
 仅限局域网访问，不对外暴露。
 """
 import ipaddress
@@ -26,26 +29,38 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "0.0.0.0"
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 PORT = int(os.environ.get("PANEL_PORT", "8898"))
 NETGUARD = os.environ.get("NETGUARD_URL", "http://127.0.0.1:8089")
 ADGUARD = os.environ.get("ADGUARD_URL", "http://192.168.200.11:80")
 PROFILE_PREFIX = os.environ.get("KID_PROFILE", "小孩") + "-"
 DEVICES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "devices.json")
 WINDOW_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "window.json")
+DOMAINS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "custom_domains.json")
 WINDOW_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "window_state.json")
 
-SHORT_VIDEO = ["tiktok", "bilibili", "youtube", "twitch", "xiaohongshu", "vimeo", "dailymotion"]
+SHORT_VIDEO = ["tiktok", "bilibili", "youtube", "twitch", "xiaohongshu", "vimeo", "dailymotion",
+               "iqiyi", "yy", "bigo_live", "weibo"]
 GAMES = ["minecraft", "roblox", "steam", "epic_games", "origin", "battle_net", "playstation",
          "xboxlive", "nintendo", "activision_blizzard", "electronic_arts", "riot_games",
-         "leagueoflegends", "valorant", "ubisoft", "rockstar_games", "gog", "discord"]
-CUSTOM_RULES = {
-    "video": ["kuaishou.com", "kwai.com"],
-    "games": ["douyu.com", "huya.com", "4399.com"],
-}
-GROUP_NAMES = {"video": "短视频/直播", "games": "游戏"}
+         "leagueoflegends", "valorant", "ubisoft", "rockstar_games", "gog", "discord",
+         "blizzard_entertainment", "io_interactive", "shell_shockers", "wargaming",
+         "warnerbrosgames"]
+APPS = ["coolapk", "playstore"]
+AIS = ["chatgpt", "deepseek", "qwen", "gemini", "claude", "copilot", "perplexity",
+      "grok", "meta_ai", "manus", "dola", "questionai"]
+GROUP_NAMES = {"video": "短视频/直播", "games": "游戏", "apps": "应用市场", "ai": "AI 助手"}
+# 分组标签页上的短名字（手机上放得下 4 个）
+GROUP_TABS = {"video": "视频/直播", "games": "游戏", "apps": "应用市场", "ai": "AI"}
+GROUP_DESCS = {"video": "抖音、快手、B站、YouTube、爱奇艺、微博等",
+               "games": "Minecraft、Roblox、Steam、暴雪、4399 等",
+               "apps": "酷安、Google Play 等能装游戏的应用市场",
+               "ai": "ChatGPT、DeepSeek、通义千问、Gemini 等"}
 GROUP_IDS = {"video": SHORT_VIDEO + ["kuaishou"],
-             "games": GAMES + ["douyu", "huya", "4399"]}
+             "games": GAMES + ["douyu", "huya", "4399"],
+             "apps": APPS,
+             "ai": AIS}
+GROUP_KEYS = ["video", "games", "apps", "ai"]
 # 自定义规则类 App（AdGuard 没有对应服务，用 user_rules 实现），id -> 域名
 CUSTOM_SERVICES = {
     "kuaishou": ["kuaishou.com", "kwai.com"],
@@ -84,8 +99,31 @@ SERVICE_NAMES = {
     "douyu": ("斗鱼", "douyu.com（自定义规则）"),
     "huya": ("虎牙", "huya.com（自定义规则）"),
     "4399": ("4399小游戏", "4399.com（自定义规则）"),
+    "iqiyi": ("爱奇艺", "iqiyi.com"),
+    "yy": ("YY 直播", "yy.com"),
+    "bigo_live": ("BIGO LIVE", "bigo.tv"),
+    "weibo": ("微博", "weibo.com"),
+    "blizzard_entertainment": ("暴雪（国服）", "blizzard.cn"),
+    "io_interactive": ("杀手 IOI", "hitman.com"),
+    "shell_shockers": ("Shell Shockers", "网页射击小游戏"),
+    "wargaming": ("坦克世界", "wargaming.net"),
+    "warnerbrosgames": ("华纳游戏", "warnerbrosgames.com"),
+    "coolapk": ("酷安", "coolapk.com"),
+    "playstore": ("Google Play", "play.google.com"),
+    "chatgpt": ("ChatGPT", "chatgpt.com"),
+    "deepseek": ("DeepSeek", "deepseek.com"),
+    "qwen": ("通义千问", "qwen.ai"),
+    "gemini": ("Google Gemini", "gemini.google.com"),
+    "claude": ("Claude", "claude.ai"),
+    "copilot": ("Copilot", "copilot.microsoft.com"),
+    "perplexity": ("Perplexity", "perplexity.ai"),
+    "grok": ("Grok", "x.ai"),
+    "meta_ai": ("Meta AI", "meta.ai"),
+    "manus": ("Manus", "manus.im"),
+    "dola": ("Cici（豆包海外版）", "cici.com"),
+    "questionai": ("QuestionAI", "questionai.com"),
 }
-ALL_SERVICES = GROUP_IDS["video"] + GROUP_IDS["games"]
+ALL_SERVICES = sum((GROUP_IDS[g] for g in GROUP_KEYS), [])
 # 局域网里已知的基础设施 IP，出现在发现列表时标注出来，免得家长误选
 KNOWN_INFRA = {
     "192.168.200.1": "中兴路由",
@@ -487,11 +525,16 @@ def parse_custom_enabled_by_device(rules, devices):
     return out
 
 
-def build_all_custom_rules(devices, custom_map):
-    """按设备生成全部自定义 user_rules（不含 netguard 托管行），设备顺序即列表顺序。"""
+def build_all_custom_rules(devices, custom_map, domains_map=None):
+    """按设备生成全部自定义 user_rules（不含 netguard 托管行），设备顺序即列表顺序。
+    App 规则（快手/斗鱼等）在前，家长自己加的自定义域名在后。"""
+    if domains_map is None:
+        domains_map = load_custom_domains()
     rules = []
     for d in devices:
-        rules += build_custom_rules(d.get("ips") or [], custom_map.get(d["name"], set()))
+        ips = d.get("ips") or []
+        rules += build_custom_rules(ips, custom_map.get(d["name"], set()))
+        rules += build_domain_rules(ips, domains_map.get(d["name"], []))
     return rules
 
 
@@ -614,8 +657,68 @@ def get_user_rules():
     return d.get("user_rules") or []
 
 
-def split_rules(rules):
-    """把 netguard 托管的两行（注释 + /.*/$client=...）拆出来原样保留，其余是面板管的规则。"""
+def load_custom_domains():
+    """家长自己加的自定义域名：{设备名: [域名, ...]}。"""
+    try:
+        with open(DOMAINS_FILE) as f:
+            raw = json.load(f)
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for name, doms in raw.items():
+        if not isinstance(doms, list):
+            continue
+        keep = []
+        for x in doms:
+            v = _valid_domain(str(x))
+            if v and v not in keep:
+                keep.append(v)
+        if keep:
+            out[str(name)] = keep
+    return out
+
+
+def save_custom_domains(m):
+    with open(DOMAINS_FILE, "w") as f:
+        json.dump(m, f, ensure_ascii=False, indent=2)
+
+
+def _valid_domain(raw):
+    """把家长输入的网址 / 域名规范成纯域名；不合法返回 None。"""
+    d = (raw or "").strip().lower()
+    d = re.sub(r"^[a-z][a-z0-9+.-]*://", "", d)
+    d = d.split("/")[0].split("?")[0].split(":")[0].strip(".")
+    if d.startswith("*."):
+        d = d[2:]
+    if not 4 <= len(d) <= 100:
+        return None
+    if not re.match(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", d):
+        return None
+    return d
+
+
+def build_domain_rules(ips, domains):
+    """按自定义域名生成 user_rules（整站拦，含子域名）。"""
+    return ["||%s^$client=%s" % (d, "|".join(ips)) for d in domains or []]
+
+
+def _our_domain_set(domains_map=None):
+    s = set()
+    for doms in CUSTOM_SERVICES.values():
+        s.update(doms)
+    if domains_map is None:
+        domains_map = load_custom_domains()
+    for doms in domains_map.values():
+        s.update(doms)
+    return s
+
+
+def split_rules(rules, domains_map=None):
+    """拆成 kept（原样保留）与 ours（面板生成、每次重建）。
+    netguard 托管的两行照旧保留；家长自己在 AdGuard 里加的规则也保留，不会被覆盖掉。"""
+    our_domains = _our_domain_set(domains_map)
     kept, ours = [], []
     i = 0
     while i < len(rules):
@@ -632,7 +735,12 @@ def split_rules(rules):
             kept.append(r)
             i += 1
             continue
-        ours.append(r)
+        m = re.match(r"^\|\|([a-z0-9.-]+)\^\$client=", r)
+        if m and m.group(1) in our_domains:
+            ours.append(r)
+            i += 1
+            continue
+        kept.append(r)
         i += 1
     return kept, ours
 
@@ -866,10 +974,11 @@ background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .2s}
 .switch .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 
 .seg-tabs{display:flex;gap:4px;background:#e5e7eb;border-radius:var(--radius-sm);padding:4px;margin:14px 0 10px}
-.seg-btn{flex:1;min-height:40px;border:none;border-radius:9px;background:transparent;
-font-size:14px;font-weight:700;color:var(--muted);padding:8px 6px;font-family:inherit;cursor:pointer}
+.seg-btn{flex:1;min-height:46px;border:none;border-radius:9px;background:transparent;
+font-size:13px;font-weight:700;color:var(--muted);padding:6px 4px;font-family:inherit;cursor:pointer;
+display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;line-height:1.2}
 .seg-btn.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(16,24,40,.15)}
-.seg-count{font-size:12px;font-weight:600;color:var(--muted);margin-left:2px}
+.seg-count{font-size:11.5px;font-weight:600;color:var(--muted);margin-left:0}
 .seg-btn.active .seg-count{color:var(--accent)}
 .svc-panel{display:none}
 .svc-panel.active{display:block}
@@ -902,6 +1011,9 @@ white-space:nowrap;cursor:pointer;margin-left:auto}
 .week-row.off .wk-times{opacity:.4}
 .week-row.off .wk-name{color:var(--muted)}
 .save-row{margin-top:12px}
+.dom-add{display:flex;gap:8px;margin-top:10px}
+.dom-add input{flex:1;min-width:0}
+.dom-add .btn{flex:0 0 auto;min-height:var(--btn);padding:8px 16px}
 
 .ip-list{border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;margin-top:8px}
 .dev-row{display:flex;align-items:center;justify-content:space-between;gap:10px;
@@ -934,6 +1046,7 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
         rules = get_user_rules()
         custom_map = parse_custom_enabled_by_device(rules, devices)
         all_weeks = load_window()
+        custom_domains = load_custom_domains()
         try:
             discovered = discover_ips()
         except Exception:
@@ -1072,8 +1185,7 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
                  else "<span class='hd-badge bad'>已断网</span>")
         pct = max(0.0, min(1.0, float(remaining) / float(daily))) if daily else 0.0
         bar_cls = "ok" if allowed else "bad"
-        n_video = sum(1 for s in GROUP_IDS["video"] if s in enabled)
-        n_games = sum(1 for s in GROUP_IDS["games"] if s in enabled)
+        n_on = {g: sum(1 for s in GROUP_IDS[g] if s in enabled) for g in GROUP_KEYS}
         last = last_by_dev.get(dev["name"])
         if last:
             _day, _t = last[:10], last[11:16]
@@ -1136,31 +1248,48 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
             + dn + "的每日上限'><span>分钟</span><button class='btn-sm' type='submit'>保存</button></form></div>"
             "</section>"
         )
+        toggles_html = "".join(
+            toggle_row(dev, g, GROUP_NAMES[g], GROUP_DESCS[g], enabled) for g in GROUP_KEYS)
+        tabs_html = ""
+        for g in GROUP_KEYS:
+            _on = (active_group == g)
+            tabs_html += ("<button type='button' class='seg-btn" + (" active" if _on else "")
+                          + "' data-group='" + g + "' aria-pressed='" + ("true" if _on else "false")
+                          + "' onclick=\"showSvcGroup('" + g + "'," + str(idx) + ")\">" + GROUP_TABS[g]
+                          + " <span class='seg-count'>" + str(n_on[g]) + "/" + str(len(GROUP_IDS[g]))
+                          + "</span></button>")
+        panels_html = "".join(
+            "<div class='svc-panel" + (" active" if active_group == g else "") + "' id='panel-"
+            + str(idx) + "-" + g + "'>" + service_list(dev, g, enabled) + "</div>" for g in GROUP_KEYS)
+        dom_rows = ""
+        for dom in custom_domains.get(dev["name"], []):
+            dom_rows += ("<div class='dev-row'><span class='dev-ip'>%s</span>"
+                         "<form method='post' action='/remove_domain'>"
+                         "<input type='hidden' name='device' value='%s'>"
+                         "<input type='hidden' name='domain' value='%s'>"
+                         "<button class='btn-sm' type='submit' aria-label='删除域名 %s'>移除</button>"
+                         "</form></div>" % (esc(dom), dn, esc(dom), esc(dom)))
         settings = (
             "<details class='set-det' id='settings-" + str(idx) + "'" + set_open + ">"
             "<summary><span class='set-head'><span class='set-title'>" + dn + " · 设备设置</span>"
             "<span class='set-sum'>已禁 " + str(n_blocked) + "/" + str(n_all)
+            + (" · 域名 " + str(len(custom_domains.get(dev["name"], [])))
+               if custom_domains.get(dev["name"]) else "")
             + " · " + esc(today_txt) + "</span></span></summary>"
             "<div class='svc-group-h'>App 屏蔽</div>"
-            + toggle_row(dev, "video", "短视频/直播", "抖音、快手、B站、YouTube、TikTok、小红书等", enabled)
-            + toggle_row(dev, "games", "游戏", "Minecraft、Roblox、Steam、Epic、暴雪、拳头等", enabled) +
-            "<div class='seg-tabs'>"
-            "<button type='button' class='seg-btn" + (" active" if active_group == "video" else "")
-            + "' data-group='video' aria-pressed='" + ("true" if active_group == "video" else "false")
-            + "' onclick=\"showSvcGroup('video'," + str(idx) + ")\">短视频/直播 <span class='seg-count'>"
-            + str(n_video) + "/" + str(len(GROUP_IDS["video"])) + "</span></button>"
-            "<button type='button' class='seg-btn" + (" active" if active_group == "games" else "")
-            + "' data-group='games' aria-pressed='" + ("true" if active_group == "games" else "false")
-            + "' onclick=\"showSvcGroup('games'," + str(idx) + ")\">游戏 <span class='seg-count'>"
-            + str(n_games) + "/" + str(len(GROUP_IDS["games"])) + "</span></button>"
-            "</div>"
-            "<div class='svc-panel" + (" active" if active_group == "video" else "") + "' id='panel-" + str(idx) + "-video'>"
-            + service_list(dev, "video", enabled) + "</div>"
-            "<div class='svc-panel" + (" active" if active_group == "games" else "") + "' id='panel-" + str(idx) + "-games'>"
-            + service_list(dev, "games", enabled) + "</div>"
-            + week_form(dev, week) +
-            "<div class='svc-group-h'>IP 地址</div><div class='ip-list'>" + ip_rows + "</div>"
-            "<div class='small'>一台设备可包含多个 IP（如有线 + Wi-Fi）。删掉最后一个 IP 等于删除这台设备。</div>"
+            + toggles_html
+            + "<div class='seg-tabs'>" + tabs_html + "</div>"
+            + panels_html
+            + week_form(dev, week)
+            + "<div class='svc-group-h'>自定义域名</div>"
+            + ("<div class='ip-list'>" + dom_rows + "</div>" if dom_rows else "")
+            + "<form class='dom-add' method='post' action='/add_domain'>"
+            "<input type='hidden' name='device' value='" + dn + "'>"
+            "<input name='domain' placeholder='例如 game.example.com' required aria-label='要屏蔽的域名'>"
+            "<button class='btn' type='submit'>添加屏蔽</button></form>"
+            + "<div class='small'>只对这台设备生效，整站拦（含子域名）。遇到新 App 不用改代码。</div>"
+            + "<div class='svc-group-h'>IP 地址</div><div class='ip-list'>" + ip_rows + "</div>"
+            + "<div class='small'>一台设备可包含多个 IP（如有线 + Wi-Fi）。删掉最后一个 IP 等于删除这台设备。</div>"
             "</details>"
         )
         return (thin, settings)
@@ -1281,7 +1410,7 @@ class Handler(BaseHTTPRequestHandler):
             msg = qs.get("msg", [None])[0]
             ok = qs.get("ok", ["1"])[0] == "1"
             tab = qs.get("tab", ["video"])[0]
-            if tab not in ("video", "games"):
+            if tab not in GROUP_IDS:
                 tab = "video"
             try:
                 open_idx = int(qs.get("open", [""])[0])
@@ -1439,8 +1568,9 @@ class Handler(BaseHTTPRequestHandler):
                                    frag="dev-%d" % self._dev_idx(devices, existing))
                 else:
                     dev = {"name": name, "ips": [ip], "daily_limit_min": limit}
-                    # 新设备默认复制第一台设备的屏蔽清单和周表
+                    # 新设备默认复制第一台设备的屏蔽清单、周表和自定义域名
                     template_blocked, template_custom, template_week = set(), set(), None
+                    template_domains = []
                     if devices:
                         first = devices[0]
                         clients = get_clients()
@@ -1448,16 +1578,27 @@ class Handler(BaseHTTPRequestHandler):
                         template_custom = parse_custom_enabled_by_device(
                             get_user_rules(), devices).get(first["name"], set())
                         template_week = week_for(load_window(), first["name"])
+                        template_domains = load_custom_domains().get(first["name"], [])
                     try:
                         update_netguard_profile(dev)
                         create_device_client(dev, template_blocked)
                         devices.append(dev)
+                        if template_domains:
+                            _dmap = load_custom_domains()
+                            _dmap[name] = list(template_domains)
+                            save_custom_domains(_dmap)
                         apply_device_blocklist(devices, name, template_blocked, template_custom)
                         if template_week is not None:
                             all_weeks = load_window()
                             all_weeks[name] = template_week
                             save_window(all_weeks)
                     except Exception:
+                        try:
+                            _dmap = load_custom_domains()
+                            _dmap.pop(name, None)
+                            save_custom_domains(_dmap)
+                        except Exception:
+                            pass
                         try:
                             delete_netguard_profile(name)
                         except Exception:
@@ -1499,6 +1640,9 @@ class Handler(BaseHTTPRequestHandler):
                         all_weeks = load_window()
                         all_weeks.pop(owner["name"], None)
                         save_window(all_weeks)
+                        _dmap = load_custom_domains()
+                        if _dmap.pop(owner["name"], None) is not None:
+                            save_custom_domains(_dmap)
                         st2 = load_window_state()
                         st2.get("window_blocked", {}).pop(profile_name(owner["name"]), None)
                         save_window_state(st2)
@@ -1554,7 +1698,54 @@ class Handler(BaseHTTPRequestHandler):
                 self._redirect("%s 的“%s”已%s" % (d["name"], SERVICE_NAMES[svc][0], "屏蔽" if on else "放行"),
                                frag="settings-%d" % self._dev_idx(devices, d),
                                open_idx=self._dev_idx(devices, d),
-                               tab="video" if svc in GROUP_IDS["video"] else "games")
+                               tab=next(g for g in GROUP_KEYS if svc in GROUP_IDS[g]))
+            elif self.path == "/add_domain":
+                devices = load_devices()
+                d = self._device(f, devices)
+                raw = f.get("domain") or ""
+                dom = _valid_domain(raw)
+                if not dom:
+                    raise RuntimeError("域名不对：%s（填 example.com 这样就行）" % raw)
+                dmap = load_custom_domains()
+                cur = dmap.get(d["name"], [])
+                if dom in cur:
+                    raise RuntimeError("%s 已经在 %s 的清单里了" % (dom, d["name"]))
+                if len(cur) >= 50:
+                    raise RuntimeError("一台设备最多 50 个自定义域名")
+                dmap[d["name"]] = cur + [dom]
+                save_custom_domains(dmap)
+                try:
+                    blocked = get_device_blocked(d["name"])
+                    custom = parse_custom_enabled_by_device(get_user_rules(), devices).get(d["name"], set())
+                    apply_device_blocklist(devices, d["name"], sorted(blocked), custom)
+                except Exception:
+                    dmap[d["name"]] = cur
+                    save_custom_domains(dmap)
+                    raise
+                self._redirect("已给 %s 屏蔽 %s" % (d["name"], dom),
+                               frag="settings-%d" % self._dev_idx(devices, d),
+                               open_idx=self._dev_idx(devices, d))
+            elif self.path == "/remove_domain":
+                devices = load_devices()
+                d = self._device(f, devices)
+                dom = _valid_domain(f.get("domain") or "")
+                dmap = load_custom_domains()
+                cur = dmap.get(d["name"], [])
+                if not dom or dom not in cur:
+                    raise RuntimeError("这个域名不在 %s 的清单里" % d["name"])
+                dmap[d["name"]] = [x for x in cur if x != dom]
+                save_custom_domains(dmap)
+                try:
+                    blocked = get_device_blocked(d["name"])
+                    custom = parse_custom_enabled_by_device(get_user_rules(), devices).get(d["name"], set())
+                    apply_device_blocklist(devices, d["name"], sorted(blocked), custom)
+                except Exception:
+                    dmap[d["name"]] = cur
+                    save_custom_domains(dmap)
+                    raise
+                self._redirect("已取消 %s 对 %s 的屏蔽" % (d["name"], dom),
+                               frag="settings-%d" % self._dev_idx(devices, d),
+                               open_idx=self._dev_idx(devices, d))
             else:
                 self.send_response(404)
                 self.end_headers()
