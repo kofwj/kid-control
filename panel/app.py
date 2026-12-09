@@ -9,6 +9,8 @@ v2.5：每台设备自己的屏蔽清单（AdGuard 客户端也按设备拆，�
 新设备默认复制第一台设备的清单）；每周时间表按设备分；页面改成按设备一张卡。
 v2.6：两层布局（上层每台设备一张薄卡只留常用操作，下层设备设置折叠收起清单
 和周表）；POST 后重定向带锚点回到原设备/设置区，标签页状态随 query 参数恢复。
+v2.7：布局收紧 —— 操作区固定三行网格、剩余时间做成指标块、周表每台设备一张小
+表格（手机上单行不折行）、删 IP 移入设备设置、桌面端内容宽度放到 1120 双栏。
 仅限局域网访问，不对外暴露。
 """
 import ipaddress
@@ -385,8 +387,20 @@ def window_check_loop():
 
 
 def esc(s):
-    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;").replace('"', "&quot;"))
+    """转义 HTML 文本与属性值（页面里属性用单引号，所以单引号也要转）。"""
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;").replace("'", "&#39;"))
+
+
+def fmt_min(v):
+    """分钟数显示：整数不带小数点，其余留 1 位（12.0 → 12，23.5 → 23.5）。"""
+    try:
+        f = float(v)
+    except Exception:
+        return esc(v)
+    if abs(f - round(f)) < 0.05:
+        return "%d" % round(f)
+    return "%.1f" % f
 
 
 # ---------------------------------------------------------------------------
@@ -716,204 +730,196 @@ def delete_netguard_profile(dev_name):
 
 
 CSS = """
-*{box-sizing:border-box}
-:root{--bg:#eef1f6;--card:#ffffff;--ink:#111827;--muted:#6b7280;--line:#e5e7eb;
---accent:#2563eb;--accent-dark:#1d4ed8;--green:#16a34a;--green-bg:#dcfce7;
---red:#dc2626;--red-bg:#fee2e2;--amber-bg:#fef3c7;--amber-ink:#92400e;
---blue-bg:#dbeafe;--blue-ink:#1e40af;--radius:20px;
+*,*::before,*::after{box-sizing:border-box}
+:root{--bg:#eef1f6;--card:#ffffff;--ink:#111827;--ink-2:#374151;--muted:#6b7280;--line:#e5e7eb;
+--accent:#2563eb;--green:#16a34a;--green-bg:#dcfce7;--red:#dc2626;--red-bg:#fee2e2;
+--amber-bg:#fef3c7;--amber-ink:#92400e;
+--radius:18px;--radius-sm:12px;--btn:46px;
 --shadow:0 1px 3px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.06)}
+html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);
-font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;-webkit-text-size-adjust:100%}
-.wrap{max-width:860px;margin:0 auto;padding:20px 16px 40px}
-header.top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:4px 2px 16px}
-h1{font-size:24px;margin:0;letter-spacing:.5px}
-.sub{color:var(--muted);font-size:13px;margin:6px 0 0;line-height:1.6}
+font:16px/1.5 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:18px 16px 40px}
+header.top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:2px 2px 16px}
+h1{font-size:23px;margin:0;letter-spacing:.4px}
+.sub{color:var(--muted);font-size:13px;margin:5px 0 0;line-height:1.55}
 .badge{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:999px;
 font-size:14px;font-weight:700;white-space:nowrap;flex:none}
 .badge .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
 .badge.ok{background:var(--green-bg);color:#15803d}
 .badge.bad{background:var(--red-bg);color:#b91c1c}
-.hero{background:#111827;color:#fff;border-radius:24px;padding:24px;box-shadow:var(--shadow)}
-.hero-main{display:flex;align-items:center;gap:20px}
-.ring{position:relative;width:118px;height:118px;flex:none}
-.ring svg{transform:rotate(-90deg)}
-.ring .ring-num{position:absolute;inset:0;display:flex;flex-direction:column;
-align-items:center;justify-content:center}
-.ring-num b{font-size:34px;line-height:1}
-.ring-num span{font-size:12px;color:#d1d5db;margin-top:4px}
-.hero-text{flex:1;min-width:0}
-.hero-text .label{font-size:13px;color:#d1d5db}
-.hero-text .status-line{font-size:18px;font-weight:700;margin-top:4px}
-.hero-text .hint{font-size:13px;color:#d1d5db;margin-top:6px;line-height:1.6}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:20px}
-.stat{background:rgba(255,255,255,.08);border-radius:14px;padding:12px 14px}
-.stat b{display:block;font-size:20px}
-.stat span{font-size:12px;color:#d1d5db}
-.hero-devs{margin-top:18px;border-top:1px solid rgba(255,255,255,.14);padding-top:6px}
-.hero-dev{display:flex;align-items:center;justify-content:space-between;gap:10px;
-padding:11px 2px;border-bottom:1px solid rgba(255,255,255,.08);font-size:14px}
-.hero-dev:last-child{border-bottom:none}
-.hero-dev .hd-name{font-weight:700}
-.hero-dev .hd-nums{color:#d1d5db;font-size:13px;white-space:nowrap}
-.hero-dev .hd-nums b{color:#fff;font-size:15px}
-.hd-badge{font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;white-space:nowrap}
+
+/* 网格：手机单列，宽屏按内容分栏 */
+.grid{display:grid;grid-template-columns:1fr;gap:16px;margin-top:16px}
+@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}}
+.dev-grid{margin-top:4px}
+@media(min-width:1000px){.dev-grid{grid-template-columns:1fr 1fr}}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+padding:18px;box-shadow:var(--shadow);min-width:0}
+.card h2{font-size:17px;margin:0 0 2px}
+.small{color:var(--muted);font-size:13px;line-height:1.7;margin-top:10px}
+
+/* 设备薄卡：状态 + 剩余 + 操作 */
+.dev-card{padding:16px 18px 14px}
+.dev-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.dev-main{min-width:0}
+.dev-title{font-size:18px;font-weight:800;line-height:1.3;word-break:break-word}
+.dev-ips{font-size:12px;color:var(--muted);margin-top:3px;
+font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+.hd-badge{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;
+white-space:nowrap;flex:none;margin-top:2px}
 .hd-badge.ok{background:var(--green-bg);color:#15803d}
 .hd-badge.bad{background:var(--red-bg);color:#b91c1c}
-.hd-badge.none{background:rgba(255,255,255,.14);color:#d1d5db}
-.grid{display:grid;grid-template-columns:1fr;gap:16px;margin-top:16px}
-@media(min-width:720px){.grid{grid-template-columns:1fr 1fr}.span2{grid-column:span 2}}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
-padding:20px;box-shadow:var(--shadow)}
-.card h2{font-size:17px;margin:0 0 4px}
-.card .desc{color:var(--muted);font-size:13px;margin:0 0 16px;line-height:1.6}
-.grant-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.grant-grid form{display:contents}
-button{font-family:inherit;cursor:pointer}
-.btn{min-height:54px;border-radius:14px;border:1px solid #d1d5db;background:#fff;
-font-size:17px;font-weight:700;color:var(--ink);padding:10px 8px}
+.hd-badge.none{background:#f3f4f6;color:#4b5563}
+.metric{background:#f8fafc;border:1px solid var(--line);border-radius:var(--radius-sm);
+padding:12px 14px;margin-top:12px}
+.metric-line{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.m-label{font-size:13px;color:var(--muted)}
+.m-big{font-size:26px;font-weight:800;line-height:1;letter-spacing:-.5px;
+font-variant-numeric:tabular-nums}
+.m-sub{font-size:13px;color:var(--muted)}
+.prog{height:9px;border-radius:999px;background:#e5e7eb;margin-top:10px;overflow:hidden}
+.prog>i{display:block;height:100%;border-radius:999px;background:var(--green);
+transition:width .3s ease}
+.prog.bad>i{background:var(--red)}
+.metric-foot{font-size:12px;color:var(--muted);margin-top:9px;line-height:1.5}
+
+/* 操作区：12 栏网格 —— 第一行 3 个加时、第二行自定义、第三行 3 个控制 */
+.acts{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:8px;margin-top:12px}
+.acts form{display:flex;grid-column:span 4;min-width:0}
+.acts form.custom{grid-column:span 12;align-items:center;gap:8px;
+background:#f8fafc;border:1px solid var(--line);border-radius:var(--radius-sm);padding:4px}
+.acts .btn{flex:1;min-width:0}
+.acts .custom input{width:78px;flex:none;min-height:38px;padding:6px 8px;text-align:center}
+.acts .custom span{font-size:13px;color:var(--muted);white-space:nowrap}
+.acts .custom .btn{flex:0 0 112px}
+
+.btn{min-height:var(--btn);border-radius:var(--radius-sm);border:1px solid #d1d5db;background:#fff;
+font-size:16px;font-weight:700;color:var(--ink);padding:8px 6px;white-space:nowrap;
+font-family:inherit;cursor:pointer;transition:background .15s,border-color .15s}
+.btn:hover{border-color:#9ca3af}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#1d4ed8;border-color:#1d4ed8}
 .btn.danger{background:var(--red);border-color:var(--red);color:#fff}
-.btn.ghost{background:#fff}
-.btn-row{display:flex;gap:10px;margin-top:10px}
-.btn-row form{flex:1;display:flex}
-.btn-row .btn{flex:1}
-.limit-row{display:flex;align-items:center;gap:8px;margin-top:16px;padding-top:16px;
-border-top:1px solid var(--line);font-size:15px;flex-wrap:wrap}
-.limit-row input{width:84px}
-.grant-row{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
-.grant-row form{display:contents}
-.grant-row .btn{min-height:48px;flex:1}
-.grant-row .btn.custom{flex:0 0 auto;min-width:64px}
-.grant-custom{display:flex;align-items:center;gap:6px;flex:1;min-width:170px}
-.grant-custom input{width:76px;flex:none}
-.grant-custom span{font-size:14px;color:var(--muted);white-space:nowrap}
-.stepper{display:inline-flex;align-items:center;gap:2px}
-.stepper button{width:38px;min-height:44px;border:1px solid #d1d5db;background:#fff;
-border-radius:10px;font-size:18px;font-weight:700;cursor:pointer}
-.stepper input{width:76px;text-align:center}
-.unblock-note{font-size:12px;color:var(--muted);white-space:nowrap}
-.act-line{font-size:13px;color:var(--muted);margin-top:10px}
-.win-state{font-size:13px;color:var(--muted);white-space:nowrap}
+.btn.danger:hover{background:#b91c1c;border-color:#b91c1c}
+.btn.ghost{background:#fff;color:#15803d;border-color:#86efac}
+.btn.ghost:hover{background:#f0fdf4;border-color:#4ade80}
+.btn-sm{min-height:34px;padding:6px 12px;border-radius:10px;border:1px solid #d1d5db;
+background:#fff;font-size:14px;color:var(--ink-2);font-family:inherit;cursor:pointer}
+.btn-sm:hover{border-color:#9ca3af}
+
+.limit-row{display:flex;align-items:center;justify-content:space-between;gap:10px;
+margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:14px;color:var(--ink-2)}
+.limit-row form{display:flex;align-items:center;gap:6px}
+.limit-row input{width:64px;min-height:34px;padding:6px;font-size:15px;text-align:center}
+.limit-row span{white-space:nowrap}
+
+input,select{font-size:16px;padding:11px 12px;border:1px solid #cbd5e1;border-radius:var(--radius-sm);
+font-family:inherit;color:var(--ink);background:#fff;min-width:0}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 input[type=time]{min-height:44px}
-.dev-add{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
-.dev-add input[name="name"]{flex:1 1 110px;min-width:110px}
-.dev-add input[list]{flex:2 1 170px;min-width:170px}
-.dev-add input[name="daily_limit"]{flex:0 0 92px;width:92px}
-.dev-add .btn{flex:0 0 auto;min-height:48px;padding:10px 20px}
-@media(max-width:520px){.dev-add{flex-direction:column}.dev-add .btn{width:100%}}
-input{font-size:16px;padding:12px;border:1px solid #cbd5e1;border-radius:12px;
-font-family:inherit;color:var(--ink);background:#fff}
-input:focus{outline:2px solid var(--accent);outline-offset:1px}
-.dev-block{padding:13px 2px;border-bottom:1px solid var(--line)}
-.dev-block:last-of-type{border-bottom:none}
-.dev-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.dev-name{font-weight:700;font-size:15px}
-.dev-limit{font-size:13px;color:var(--muted);margin-top:2px}
-.dev-limit form{display:inline}
-.dev-limit input{width:64px;padding:6px 8px;font-size:14px;text-align:center}
-.dev-limit .btn-sm{min-height:32px;padding:4px 10px}
-.dev-row{display:flex;align-items:center;justify-content:space-between;gap:10px;
-padding:8px 2px 0}
-.dev-ip{font-size:13px;color:var(--muted);font-family:ui-monospace,Menlo,monospace}
-.btn-sm{min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #d1d5db;
-background:#fff;font-size:14px;color:#374151}
-.add-form{display:grid;grid-template-columns:1fr;gap:10px;margin-top:14px}
-@media(min-width:720px){.add-form{grid-template-columns:1fr 1fr}}
-.add-form .btn{min-height:48px;padding:10px 18px}
-.add-form select{width:100%}
-select{font-size:16px;padding:12px;border:1px solid #cbd5e1;border-radius:12px;
-font-family:inherit;color:var(--ink);background:#fff}
-.dev-select{width:100%;margin-bottom:4px}
-.svc-group-h{font-size:14px;font-weight:700;margin:18px 0 2px;color:#374151}
-.seg-tabs{display:flex;gap:4px;background:#e5e7eb;border-radius:12px;padding:4px;margin:16px 0 12px}
-.seg-btn{flex:1;min-height:44px;border:none;border-radius:9px;background:transparent;
-font-size:15px;font-weight:700;color:#6b7280;padding:10px 6px;font-family:inherit;cursor:pointer}
+
+/* 添加设备 */
+.dev-add{display:grid;grid-template-columns:1fr;gap:10px;margin-top:14px}
+@media(min-width:560px){
+.dev-add{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) 84px auto;align-items:center}
+}
+.dev-add .btn{min-height:var(--btn);padding:10px 20px}
+
+/* 设备设置 */
+.sec-h{font-size:16px;font-weight:800;color:var(--ink-2);margin:26px 4px 0;letter-spacing:.3px}
+.set-det{margin-top:10px;background:var(--card);border:1px solid var(--line);
+border-radius:var(--radius);padding:0 18px 4px;box-shadow:var(--shadow)}
+.set-det[open]{padding-bottom:16px}
+.set-det summary{cursor:pointer;padding:15px 0;list-style:none;
+display:flex;align-items:center;justify-content:space-between;gap:10px}
+.set-det summary::-webkit-details-marker{display:none}
+.set-det summary::after{content:"▾";color:var(--muted);font-size:13px;flex:none;transition:transform .2s}
+.set-det[open] summary::after{transform:rotate(180deg)}
+.set-head{display:flex;flex-direction:column;gap:2px;min-width:0}
+.set-title{font-size:16px;font-weight:800;word-break:break-word}
+.set-sum{font-size:13px;color:var(--muted);font-weight:400;line-height:1.5}
+.svc-group-h{font-size:13px;font-weight:800;color:var(--muted);letter-spacing:.08em;
+margin:18px 0 2px;padding-top:12px;border-top:1px solid var(--line)}
+.set-det .svc-group-h:first-of-type{margin-top:4px;border-top:none;padding-top:0}
+
+.toggle-row{display:flex;align-items:center;justify-content:space-between;gap:14px;
+padding:13px 0;border-bottom:1px solid var(--line)}
+.toggle-row:last-of-type{border-bottom:none}
+.t-title{font-weight:700;font-size:15px;line-height:1.35}
+.t-desc{font-size:12px;color:var(--muted);margin-top:2px;line-height:1.5}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;margin-top:6px}
+.pill.on{background:var(--green-bg);color:#15803d}
+.pill.off{background:#f3f4f6;color:var(--muted)}
+.pill.part{background:var(--amber-bg);color:var(--amber-ink)}
+.switch{width:54px;height:30px;border-radius:999px;background:#d1d5db;border:none;
+position:relative;padding:0;flex:none;cursor:pointer;transition:background .2s}
+.switch .knob{position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;
+background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .2s}
+.switch.on{background:var(--green)}
+.switch.on .knob{left:27px}
+.switch.sm{width:48px;height:28px}
+.switch.sm .knob{width:22px;height:22px}
+.switch.sm.on .knob{left:23px}
+.switch .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+.seg-tabs{display:flex;gap:4px;background:#e5e7eb;border-radius:var(--radius-sm);padding:4px;margin:14px 0 10px}
+.seg-btn{flex:1;min-height:40px;border:none;border-radius:9px;background:transparent;
+font-size:14px;font-weight:700;color:var(--muted);padding:8px 6px;font-family:inherit;cursor:pointer}
 .seg-btn.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(16,24,40,.15)}
 .seg-count{font-size:12px;font-weight:600;color:var(--muted);margin-left:2px}
 .seg-btn.active .seg-count{color:var(--accent)}
 .svc-panel{display:none}
 .svc-panel.active{display:block}
-.svc-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-@media(min-width:720px){.svc-grid{grid-template-columns:repeat(3,1fr)}}
-.svc-tile{background:#f9fafb;border:1px solid var(--line);border-radius:16px;
-padding:12px 12px 10px;min-height:96px;display:flex;flex-direction:column;justify-content:space-between;gap:8px}
+.svc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+@media(min-width:640px){.svc-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1040px){.svc-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.svc-tile{background:#f9fafb;border:1px solid var(--line);border-radius:var(--radius-sm);
+padding:10px 12px;min-height:84px;display:flex;flex-direction:column;justify-content:space-between;
+gap:8px;min-width:0}
 .svc-tile .tile-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
-.svc-tile .t-title{font-size:15px;font-weight:700;line-height:1.3}
+.svc-tile .t-title{font-size:14px;font-weight:700;line-height:1.3}
 .svc-tile .t-desc{font-size:11px;color:var(--muted);line-height:1.4;word-break:break-all}
 .svc-tile .tile-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .svc-tile .pill{margin-top:0}
-.svc-tile .switch.sm{width:46px;height:26px}
-.svc-tile .switch.sm .knob{width:20px;height:20px}
-.svc-tile .switch.sm.on .knob{left:23px}
-.svc-row{display:flex;align-items:center;justify-content:space-between;gap:14px;
-padding:11px 0;border-bottom:1px solid var(--line)}
-.svc-row:last-of-type{border-bottom:none}
-.svc-row .t-title{font-weight:700;font-size:15px}
-.svc-row .t-desc{font-size:12px;color:var(--muted);margin-top:2px}
-.pill.part{background:var(--amber-bg);color:var(--amber-ink)}
-.switch.sm{width:52px;height:30px}
-.switch.sm .knob{width:24px;height:24px}
-.switch.sm.on .knob{left:25px}
-.small{color:var(--muted);font-size:13px;line-height:1.7}
-.toggle-row{display:flex;align-items:center;justify-content:space-between;gap:14px;
-padding:16px 0;border-bottom:1px solid var(--line)}
-.toggle-row:last-of-type{border-bottom:none}
-.toggle-row .t-title{font-weight:700;font-size:15px}
-.toggle-row .t-desc{font-size:13px;color:var(--muted);margin-top:3px;line-height:1.6}
-.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;margin-top:6px}
-.pill.on{background:var(--green-bg);color:#15803d}
-.pill.off{background:#f3f4f6;color:var(--muted)}
-.switch{width:58px;height:32px;border-radius:999px;background:#d1d5db;border:none;
-position:relative;padding:0;flex:none;transition:background .2s}
-.switch .knob{position:absolute;left:3px;top:3px;width:26px;height:26px;border-radius:50%;
-background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .2s}
-.switch.on{background:var(--green)}
-.switch.on .knob{left:29px}
-.switch .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-ul.records{list-style:none;margin:0;padding:0}
-ul.records li{padding:11px 2px;border-bottom:1px solid var(--line);font-size:13px;
-line-height:1.6;color:#374151;word-break:break-word}
+
+/* 周表：固定 3 栏，时间输入不再挤到换行 */
+.week{border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;margin-top:8px}
+.week-row{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;
+gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.week-row:last-child{border-bottom:none}
+.week-row.today{background:#f0f6ff}
+.wk-name{font-weight:700;font-size:14px;color:var(--ink-2)}
+.week-row.today .wk-name{color:var(--accent)}
+.wk-times{display:flex;align-items:center;gap:6px;min-width:0;max-width:340px}
+.wk-times input[type=time]{flex:1;min-width:0;width:100%;padding:8px 4px;font-size:15px;min-height:40px}
+.wk-times i{font-style:normal;color:var(--muted);flex:none}
+.wk-off{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--muted);
+white-space:nowrap;cursor:pointer;margin-left:auto}
+.wk-off input{width:18px;height:18px;min-height:0;padding:0;accent-color:var(--accent)}
+.week-row.off .wk-times{opacity:.4}
+.week-row.off .wk-name{color:var(--muted)}
+.save-row{margin-top:12px}
+
+.ip-list{border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;margin-top:8px}
+.dev-row{display:flex;align-items:center;justify-content:space-between;gap:10px;
+padding:8px 12px;border-bottom:1px solid var(--line)}
+.dev-row:last-child{border-bottom:none}
+.dev-ip{font-size:13px;color:var(--ink-2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+
+ul.records{list-style:none;margin:6px 0 0;padding:0}
+ul.records li{padding:10px 2px;border-bottom:1px solid var(--line);font-size:13px;
+line-height:1.6;color:var(--ink-2);word-break:break-word}
 ul.records li:last-child{border-bottom:none}
-.msg{padding:13px 16px;border-radius:14px;margin:0 0 16px;font-size:14px;line-height:1.6}
+.msg{padding:12px 16px;border-radius:var(--radius-sm);margin:0 0 14px;font-size:14px;line-height:1.6}
 .msg.ok{background:var(--green-bg);color:#14532d}
 .msg.err{background:var(--red-bg);color:#7f1d1d}
-.note{border-radius:14px;padding:14px 16px;font-size:13px;line-height:1.7;margin-top:12px}
+.note{border-radius:var(--radius-sm);padding:12px 16px;font-size:13px;line-height:1.7;margin-top:12px}
 .note.warn{background:var(--amber-bg);color:var(--amber-ink)}
-.note.info{background:var(--blue-bg);color:var(--blue-ink)}
 footer{margin-top:16px}
-.week-row{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
-.week-row:last-of-type{border-bottom:none}
-.week-row .wk-name{font-weight:700;font-size:15px;width:44px;flex:none}
-.week-row .wk-name.today{color:var(--accent)}
-.week-row input[type=time]{width:108px;padding:8px;font-size:15px}
-.week-row .wk-off{display:flex;align-items:center;gap:5px;font-size:14px;color:var(--muted);white-space:nowrap}
-.week-row .wk-off input{width:20px;height:20px;padding:0;accent-color:var(--accent)}
-.week-row.off input[type=time]{opacity:.35}
-
-.dev-card{padding:20px}
-.dev-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-.dev-title{font-size:19px;font-weight:800}
-.dev-ips{font-size:12px;color:var(--muted);margin-top:4px;font-family:ui-monospace,Menlo,monospace}
-.prog{height:10px;border-radius:999px;background:#e5e7eb;margin-top:14px;overflow:hidden}
-.prog>i{display:block;height:100%;border-radius:999px;background:var(--green)}
-.prog.bad>i{background:var(--red)}
-.dev-nums{font-size:14px;margin-top:10px;color:#374151}
-.dev-nums b{font-size:16px;color:var(--ink)}
-.dev-grid{grid-template-columns:1fr}
-@media(min-width:900px){.dev-grid{grid-template-columns:1fr 1fr}}
-.week-det{margin-top:18px;border-top:1px solid var(--line);padding-top:6px}
-.week-det summary{cursor:pointer;font-size:15px;font-weight:700;padding:12px 2px;list-style:none}
-.week-det summary::-webkit-details-marker{display:none}
-.week-det summary::after{content:" ▾";color:var(--muted);font-size:13px}
-.sec-h{font-size:17px;font-weight:800;margin:28px 2px 0}
-.set-det{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:4px 20px 20px;box-shadow:var(--shadow)}
-.set-det summary{cursor:pointer;padding:16px 2px 12px;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.set-det summary::-webkit-details-marker{display:none}
-.set-det summary::after{content:"▾";color:var(--muted);font-size:13px;flex:none}
-.set-det[open] summary::after{content:"▴"}
-.set-det summary .set-title{font-size:16px;font-weight:800}
-.set-det summary .set-sum{font-size:13px;color:var(--muted);font-weight:400}
 [id^="dev-"],[id^="settings-"]{scroll-margin-top:12px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 """
 
 
@@ -1020,21 +1026,26 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
             day = week[k]
             is_today = (k == tk)
             rows += ("<div class='week-row%s'>"
-                     "<span class='wk-name%s'>%s%s</span>"
-                     "<input type='time' name='start_%s' value='%s' required><span>–</span>"
-                     "<input type='time' name='end_%s' value='%s' required>"
-                     "<label class='wk-off'><input type='checkbox' name='off_%s' value='1'%s> 不开</label>"
+                     "<span class='wk-name%s'>%s</span>"
+                     "<span class='wk-times'>"
+                     "<input type='time' name='start_%s' value='%s' required aria-label='%s开始时间'>"
+                     "<i>–</i>"
+                     "<input type='time' name='end_%s' value='%s' required aria-label='%s结束时间'>"
+                     "</span>"
+                     "<label class='wk-off'><input type='checkbox' name='off_%s' value='1'%s>"
+                     "<span>不开</span></label>"
                      "</div>"
-                     % (" off" if not day["enabled"] else "",
+                     % (" today" if is_today else " off" if not day["enabled"] else "",
                         " today" if is_today else "",
-                        WEEK_NAMES[k], "（今天）" if is_today else "",
-                        k, esc(day["start"]), k, esc(day["end"]),
+                        WEEK_NAMES[k],
+                        k, esc(day["start"]), WEEK_NAMES[k],
+                        k, esc(day["end"]), WEEK_NAMES[k],
                         k, " checked" if not day["enabled"] else ""))
         return ("<div class='svc-group-h'>本周时间表</div>"
                 "<form method='post' action='/window'>"
                 "<input type='hidden' name='device' value='%s'>"
-                "%s"
-                "<div class='grant-row'><button class='btn primary' type='submit'>保存周表</button></div>"
+                "<div class='week'>%s</div>"
+                "<div class='save-row'><button class='btn primary' type='submit'>保存周表</button></div>"
                 "</form>"
                 % (esc(dev["name"]), rows))
 
@@ -1064,71 +1075,89 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
         if last:
             _day, _t = last[:10], last[11:16]
             _label = "今天" if _day == time.strftime("%Y-%m-%d") else _day
-            act_html = "<div class='act-line'>最后活动：%s %s</div>" % (_label, _t)
+            act_txt = "最后活动 " + _label + " " + _t
         else:
-            act_html = "<div class='act-line'>最近半小时无活动</div>"
+            act_txt = "最近半小时无活动"
+        _ips = dev.get("ips") or []
         ip_rows = ""
-        for ip in dev.get("ips") or []:
+        for ip in _ips:
+            _del = "移除" if len(_ips) > 1 else "删除设备"
             ip_rows += ("<div class='dev-row'><span class='dev-ip'>%s</span>"
                         "<form method='post' action='/remove_device'>"
                         "<input type='hidden' name='ip' value='%s'>"
-                        "<button class='btn-sm' type='submit' aria-label='删除 %s'>×</button></form></div>"
-                        % (esc(ip), esc(ip), esc(ip)))
+                        "<button class='btn-sm' type='submit' aria-label='%s %s'>%s</button></form></div>"
+                        % (esc(ip), esc(ip), _del, esc(ip), _del))
         dn = esc(dev["name"])
         n_blocked = len(enabled)
         _today = week[tk]
         if not _today["enabled"]:
-            today_txt = "今天%s，全天不开放" % WEEK_NAMES[tk]
+            today_txt = "今天全天不开放"
         elif in_window(week):
-            today_txt = "今天%s，%s–%s，在时间段内" % (WEEK_NAMES[tk], _today["start"], _today["end"])
+            today_txt = "今天 %s–%s 开放中" % (_today["start"], _today["end"])
         else:
-            today_txt = "今天%s，%s–%s，在时间段外" % (WEEK_NAMES[tk], _today["start"], _today["end"])
+            today_txt = "今天 %s–%s 窗口外" % (_today["start"], _today["end"])
         set_open = " open" if (open_idx == idx) else ""
         active_group = tab if (open_idx == idx and tab in ("video", "games")) else "video"
+        n_all = len(ALL_SERVICES)
         thin = (
             "<section class='card dev-card' id='dev-" + str(idx) + "'>"
-            "<div class='dev-top'><div><div class='dev-title'>" + dn + "</div>"
-            "<div class='dev-ips'>" + esc(" · ".join(dev.get("ips") or [])) + "</div></div>"
+            "<div class='dev-top'><div class='dev-main'><div class='dev-title'>" + dn + "</div>"
+            "<div class='dev-ips'>" + esc(" · ".join(_ips)) + "</div></div>"
             + badge + "</div>"
+            "<div class='metric'>"
+            "<div class='metric-line'><span class='m-label'>剩余</span><b class='m-big'>"
+            + fmt_min(remaining) + "</b><span class='m-sub'>/ " + fmt_min(daily) + " 分钟</span></div>"
             "<div class='prog " + bar_cls + "'><i style='width:" + str(int(pct * 100)) + "%'></i></div>"
-            "<div class='dev-nums'>已用 <b>" + str(used) + "</b> · 剩余 <b>" + str(remaining)
-            + "</b> · 上限 " + esc(daily) + " 分钟</div>"
-            + act_html +
-            "<div class='grant-row'>"
-            "<form method='post' action='/grant'><input type='hidden' name='device' value='" + dn + "'><input type='hidden' name='minutes' value='15'><button class='btn' type='submit'>+15</button></form>"
-            "<form method='post' action='/grant'><input type='hidden' name='device' value='" + dn + "'><input type='hidden' name='minutes' value='30'><button class='btn primary' type='submit'>+30</button></form>"
-            "<form method='post' action='/grant'><input type='hidden' name='device' value='" + dn + "'><input type='hidden' name='minutes' value='60'><button class='btn' type='submit'>+60</button></form>"
-            "<form method='post' action='/grant' class='grant-custom'><input type='hidden' name='device' value='" + dn + "'><input type='number' name='minutes' value='45' min='5' max='480' aria-label='自定义分钟'><span>分钟</span><button class='btn custom' type='submit'>给</button></form>"
+            "<div class='metric-foot'>已用 " + fmt_min(used) + " 分钟 · " + esc(act_txt) + "</div>"
             "</div>"
-            "<div class='grant-row'>"
-            "<form method='post' action='/subtract'><input type='hidden' name='device' value='" + dn + "'><input type='hidden' name='minutes' value='15'><button class='btn' type='submit'>−15</button></form>"
-            "<form method='post' action='/block'><input type='hidden' name='device' value='" + dn + "'><button class='btn danger' type='submit'>立即断网</button></form>"
-            "<form method='post' action='/unblock'><input type='hidden' name='device' value='" + dn + "'><button class='btn ghost' type='submit'>恢复上网</button></form>"
-            "<span class='unblock-note'>按剩余时间恢复</span>"
+            "<div class='acts'>"
+            "<form method='post' action='/grant'><input type='hidden' name='device' value='" + dn
+            + "'><input type='hidden' name='minutes' value='15'><button class='btn' type='submit'>+15</button></form>"
+            "<form method='post' action='/grant'><input type='hidden' name='device' value='" + dn
+            + "'><input type='hidden' name='minutes' value='30'><button class='btn primary' type='submit'>+30</button></form>"
+            "<form method='post' action='/grant'><input type='hidden' name='device' value='" + dn
+            + "'><input type='hidden' name='minutes' value='60'><button class='btn' type='submit'>+60</button></form>"
+            "<form method='post' action='/grant' class='custom'><input type='hidden' name='device' value='" + dn
+            + "'><input type='number' name='minutes' value='45' min='5' max='480' aria-label='" + dn
+            + "自定义分钟'><span>分钟</span><button class='btn' type='submit'>给时间</button></form>"
+            "<form method='post' action='/subtract'><input type='hidden' name='device' value='" + dn
+            + "'><input type='hidden' name='minutes' value='15'><button class='btn' type='submit'>−15</button></form>"
+            "<form method='post' action='/block'><input type='hidden' name='device' value='" + dn
+            + "'><button class='btn danger' type='submit'>立即断网</button></form>"
+            "<form method='post' action='/unblock'><input type='hidden' name='device' value='" + dn
+            + "'><button class='btn ghost' type='submit'>恢复上网</button></form>"
             "</div>"
-            "<div class='limit-row'>每日上限 "
-            "<form method='post' action='/device_limit'><input type='hidden' name='name' value='" + dn + "'>"
-            "<span class='stepper'><input type='number' name='minutes' value='" + esc(daily) + "' min='0' max='1440' aria-label='" + dn + "的每日上限'>"
-            " 分钟 <button class='btn-sm' type='submit'>保存</button></span></form></div>"
-            + ip_rows + "</section>"
+            "<div class='limit-row'><span>每日上限</span>"
+            "<form method='post' action='/device_limit'><input type='hidden' name='name' value='" + dn
+            + "'><input type='number' name='minutes' value='" + fmt_min(daily) + "' min='0' max='1440' aria-label='"
+            + dn + "的每日上限'><span>分钟</span><button class='btn-sm' type='submit'>保存</button></form></div>"
+            "</section>"
         )
         settings = (
             "<details class='set-det' id='settings-" + str(idx) + "'" + set_open + ">"
-            "<summary><span class='set-title'>" + dn + " · 设备设置</span>"
-            "<span class='set-sum'>已禁 " + str(n_blocked) + "/" + str(len(ALL_SERVICES))
-            + " · " + esc(today_txt) + "</span></summary>"
-            "<div class='svc-group-h'>禁用清单</div>"
+            "<summary><span class='set-head'><span class='set-title'>" + dn + " · 设备设置</span>"
+            "<span class='set-sum'>已禁 " + str(n_blocked) + "/" + str(n_all)
+            + " · " + esc(today_txt) + "</span></span></summary>"
+            "<div class='svc-group-h'>App 屏蔽</div>"
             + toggle_row(dev, "video", "短视频/直播", "抖音、快手、B站、YouTube、TikTok、小红书等", enabled)
             + toggle_row(dev, "games", "游戏", "Minecraft、Roblox、Steam、Epic、暴雪、拳头等", enabled) +
-            "<div class='seg-tabs' role='tablist'>"
-            "<button type='button' class='seg-btn" + (" active" if active_group == "video" else "") + "' data-group='video' onclick=\"showSvcGroup('video'," + str(idx) + ")\">短视频/直播 <span class='seg-count'>" + str(n_video) + "/8</span></button>"
-            "<button type='button' class='seg-btn" + (" active" if active_group == "games" else "") + "' data-group='games' onclick=\"showSvcGroup('games'," + str(idx) + ")\">游戏 <span class='seg-count'>" + str(n_games) + "/21</span></button>"
+            "<div class='seg-tabs'>"
+            "<button type='button' class='seg-btn" + (" active" if active_group == "video" else "")
+            + "' data-group='video' aria-pressed='" + ("true" if active_group == "video" else "false")
+            + "' onclick=\"showSvcGroup('video'," + str(idx) + ")\">短视频/直播 <span class='seg-count'>"
+            + str(n_video) + "/" + str(len(GROUP_IDS["video"])) + "</span></button>"
+            "<button type='button' class='seg-btn" + (" active" if active_group == "games" else "")
+            + "' data-group='games' aria-pressed='" + ("true" if active_group == "games" else "false")
+            + "' onclick=\"showSvcGroup('games'," + str(idx) + ")\">游戏 <span class='seg-count'>"
+            + str(n_games) + "/" + str(len(GROUP_IDS["games"])) + "</span></button>"
             "</div>"
             "<div class='svc-panel" + (" active" if active_group == "video" else "") + "' id='panel-" + str(idx) + "-video'>"
             + service_list(dev, "video", enabled) + "</div>"
             "<div class='svc-panel" + (" active" if active_group == "games" else "") + "' id='panel-" + str(idx) + "-games'>"
             + service_list(dev, "games", enabled) + "</div>"
             + week_form(dev, week) +
+            "<div class='svc-group-h'>IP 地址</div><div class='ip-list'>" + ip_rows + "</div>"
+            "<div class='small'>一台设备可包含多个 IP（如有线 + Wi-Fi）。删掉最后一个 IP 等于删除这台设备。</div>"
             "</details>"
         )
         return (thin, settings)
@@ -1161,30 +1190,31 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
         cards = "<section class='card dev-card'><div class='dev-title'>暂无设备</div></section>"
         settings_html = ""
 
+    sub_txt = "今天" + WEEK_NAMES[tk] + " · " + str(n_dev) + " 台设备在管"
+    if pmap:
+        n_ok = sum(1 for d in devices if (pmap.get(d["name"]) or {}).get("status") == "allowed")
+        sub_txt += " · " + str(n_ok) + " 台能上网"
+    sec_h = "<h2 class='sec-h'>设备设置</h2>\n" if settings_html else ""
     html = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#eef1f6">
 <title>小孩上网管控</title><style>""" + CSS + """</style></head><body>
 <div class="wrap">
 <header class="top"><div><h1>小孩上网管控</h1>
-<div class="sub">今天""" + WEEK_NAMES[tk] + """ · """ + str(n_dev) + """ 台设备在管</div></div>""" + status_html + """</header>
-""" + msg_html + """
-<div class="grid dev-grid">
-""" + cards + """
-</div>
-
-<h2 class="sec-h">设备设置</h2>
-""" + settings_html + """
-
+<div class="sub">""" + sub_txt + """</div></div>""" + status_html + """</header>
+""" + msg_html + """<div class="grid dev-grid">
+""" + cards + """</div>
+""" + sec_h + settings_html + """
 <div class="grid">
 <section class="card">
 <h2>添加设备</h2>
 <form class="dev-add" method="post" action="/add_device">
-<input name="name" placeholder="名字，如：平板" required>
-<input list="ip_list" id="ip_input" name="ip" placeholder="选 IP 或手输，如 192.168.200.60" required>
+<input name="name" placeholder="名字，如：平板" required aria-label="设备名字">
+<input list="ip_list" id="ip_input" name="ip" placeholder="选 IP 或手输，如 192.168.200.60" required aria-label="设备 IP">
 <datalist id="ip_list">""" + opt_html + """</datalist>
-<input type="number" name="daily_limit" value="60" min="0" max="1440" aria-label="每日上限分钟" title="每日上限（分钟）">
+<input type="number" name="daily_limit" value="60" min="0" max="1440" aria-label="每日上限分钟" placeholder="上限">
 <button class="btn primary" type="submit">添加</button></form>
-<div class="small">新设备默认用第一台设备的屏蔽清单。</div>
+<div class="small">新设备默认复制第一台设备的屏蔽清单和周表。</div>
 </section>
 
 <section class="card">
@@ -1201,7 +1231,11 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
 function showSvcGroup(g, idx){
   var scope = document.getElementById('panel-' + idx + '-video').parentNode;
   var btns = scope.querySelectorAll('.seg-btn');
-  for(var i=0;i<btns.length;i++){btns[i].classList.toggle('active',btns[i].getAttribute('data-group')===g);}
+  for(var i=0;i<btns.length;i++){
+    var on = btns[i].getAttribute('data-group')===g;
+    btns[i].classList.toggle('active',on);
+    btns[i].setAttribute('aria-pressed',on?'true':'false');
+  }
   var panels = scope.querySelectorAll('.svc-panel');
   for(var j=0;j<panels.length;j++){panels[j].classList.toggle('active',panels[j].id==='panel-'+idx+'-'+g);}
 }
