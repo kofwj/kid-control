@@ -28,6 +28,7 @@ v2.10.2：「最近记录」压成中文一行（时间 · 设备 · 事件 · �
 并默认折叠，不再把 netguard 的整个 JSON 转储铺满页面。
 v2.10.3：页脚只留「版本 · N 个 App」，拆分说明收进悬停提示；去掉常驻的
 备用 DNS 警告（那是装好一次就解决的部署事项，写在 README 安全警告里）。
+v2.10.4：页脚再瘦一档，只留「上网管控 vX.Y.Z」，数量与拆分全在悬停提示里。
 仅限局域网访问，不对外暴露。
 """
 import ipaddress
@@ -43,7 +44,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "0.0.0.0"
-VERSION = "2.10.3"
+VERSION = "2.10.4"
 PORT = int(os.environ.get("PANEL_PORT", "8898"))
 NETGUARD = os.environ.get("NETGUARD_URL", "http://127.0.0.1:8089")
 ADGUARD = os.environ.get("ADGUARD_URL", "http://192.168.200.11:80")
@@ -1707,7 +1708,7 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
     n_svc = len(ALL_SERVICES)
     _n_agh = n_svc - len(CUSTOM_SERVICES)
     _n_dom = sum(len(v) for v in CUSTOM_SERVICES.values())
-    foot_ver = "上网管控 v" + VERSION + " · " + str(n_svc) + " 个 App"
+    foot_ver = "上网管控 v" + VERSION
     foot_title = ("可管控 %d 个 App：AdGuard 服务 %d 个 + 自定义 App %d 个（共 %d 条域名规则）"
                   % (n_svc, _n_agh, len(CUSTOM_SERVICES), _n_dom))
     foot_html = ('<div class="foot-ver" title="%s">%s</div>' % (esc(foot_title), foot_ver))
