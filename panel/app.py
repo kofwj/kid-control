@@ -29,6 +29,8 @@ v2.10.2：「最近记录」压成中文一行（时间 · 设备 · 事件 · �
 v2.10.3：页脚只留「版本 · N 个 App」，拆分说明收进悬停提示；去掉常驻的
 备用 DNS 警告（那是装好一次就解决的部署事项，写在 README 安全警告里）。
 v2.10.4：页脚再瘦一档，只留「上网管控 vX.Y.Z」，数量与拆分全在悬停提示里。
+v2.11：页头右侧从一个聚合徽章改成「每台设备一枚芯片」（颜色=能上网/已断网/未建档案，
+点一下跳到那台设备的卡），设备多了也能一眼看出哪台被断、哪台还在上网。
 仅限局域网访问，不对外暴露。
 """
 import ipaddress
@@ -44,7 +46,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "0.0.0.0"
-VERSION = "2.10.4"
+VERSION = "2.11.0"
 PORT = int(os.environ.get("PANEL_PORT", "8898"))
 NETGUARD = os.environ.get("NETGUARD_URL", "http://127.0.0.1:8089")
 ADGUARD = os.environ.get("ADGUARD_URL", "http://192.168.200.11:80")
@@ -1139,14 +1141,26 @@ html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);
 font:16px/1.5 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif}
 .wrap{max-width:1120px;margin:0 auto;padding:18px 16px 40px}
-header.top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:2px 2px 16px}
+header.top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;
+flex-wrap:wrap;margin:2px 2px 16px}
+header.top>.hd-main{flex:1 1 auto;min-width:0}
 h1{font-size:23px;margin:0;letter-spacing:.4px}
 .sub{color:var(--muted);font-size:13px;margin:5px 0 0;line-height:1.55}
-.badge{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:999px;
-font-size:14px;font-weight:700;white-space:nowrap;flex:none}
-.badge .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
-.badge.ok{background:var(--green-bg);color:#15803d}
-.badge.bad{background:var(--red-bg);color:#b91c1c}
+/* 页头设备芯片（v2.11）：一台设备一枚，颜色=状态，点一下跳到它的薄卡 */
+.dev-chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;
+flex:0 1 auto;max-width:100%}
+@media(min-width:640px){.dev-chips{max-width:62%}}
+@media(max-width:639px){.dev-chips{justify-content:flex-start}}
+.chip{display:inline-flex;align-items:center;gap:6px;max-width:11em;padding:6px 11px;
+border-radius:999px;font-size:13px;font-weight:700;text-decoration:none;
+white-space:nowrap;transition:filter .15s}
+.chip>span:last-child{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.chip .cd{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.chip.ok{background:var(--green-bg);color:#15803d}
+.chip.bad{background:var(--red-bg);color:#b91c1c}
+.chip.none{background:#f3f4f6;color:#4b5563}
+.chip:hover{filter:brightness(.95)}
+.chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* 网格：手机单列，宽屏按内容分栏 */
 .grid{display:grid;grid-template-columns:1fr;gap:16px;margin-top:16px}
@@ -1371,9 +1385,27 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
                 "</div></body></html>" % (esc(e), VERSION))
     tk = today_key()
     n_dev = len(devices)
-    any_allowed = any((pmap.get(d["name"]) or {}).get("status") == "allowed" for d in devices)
-    status_html = ("<span class='badge ok'><span class='dot'></span>能上网</span>" if any_allowed
-                   else "<span class='badge bad'><span class='dot'></span>已断网</span>")
+    # v2.11：页头右侧从「一个聚合徽章」改成「每台设备一枚芯片」——颜色 = 状态
+    # （绿=能上网 / 红=已断网 / 灰=未建计时档案），点一下滚到那台设备的薄卡。
+    # 一台设备时它等价于原来的状态徽章；设备多了也不会压成一句会误导人的话。
+    _chips = []
+    for _i, _d in enumerate(devices):
+        _dn = esc(_d["name"])
+        _p = pmap.get(_d["name"])
+        if _p is None:
+            _chips.append("<a class='chip none' href='#dev-%d' title='%s · 未建计时档案，"
+                          "点一下看设置'><span class='cd'></span><span>%s</span></a>"
+                          % (_i, _dn, _dn))
+        elif _p.get("status") == "allowed":
+            _chips.append("<a class='chip ok' href='#dev-%d' title='%s · 能上网（还剩 %s 分钟）'>"
+                          "<span class='cd'></span><span>%s</span></a>"
+                          % (_i, _dn, fmt_min(round(_p.get("remaining_grant_min", 0), 1)), _dn))
+        else:
+            _chips.append("<a class='chip bad' href='#dev-%d' title='%s · 已断网，"
+                          "点一下看设置'><span class='cd'></span><span>%s</span></a>"
+                          % (_i, _dn, _dn))
+    chips_html = ("<div class='dev-chips' role='group' aria-label='每台设备的上网状态'>"
+                  + "".join(_chips) + "</div>") if _chips else ""
     # 最近活动：每台设备最近一次 DNS 查询
     last_by_dev = {}
     try:
@@ -1717,8 +1749,8 @@ def render(msg=None, ok=True, open_idx=None, tab="video"):
 <meta name="theme-color" content="#eef1f6">
 <title>上网管控</title><style>""" + CSS + """</style></head><body>
 <div class="wrap">
-<header class="top"><div><h1>上网管控</h1>
-<div class="sub">""" + sub_txt + """</div></div>""" + status_html + """</header>
+<header class="top"><div class="hd-main"><h1>上网管控</h1>
+<div class="sub">""" + sub_txt + """</div></div>""" + chips_html + """</header>
 """ + msg_html + miss_html + orphan_html + legacy_html + """<div class="grid dev-grid">
 """ + cards + """</div>
 """ + defaults_block() + sec_h + settings_html + """
